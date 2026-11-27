@@ -114,6 +114,38 @@ impl Puzzle {
 		.flatten()
 	}
 
+	/// Number of edges between adjacent cells.
+	pub fn num_edges(&self) -> usize {
+		(self.height - 1) * self.width + self.height * (self.width - 1)
+	}
+
+	/// The two cells of edge `e`. Edges are numbered like the site does:
+	/// first those between vertically adjacent cells, row by row, then those
+	/// between horizontally adjacent cells, row by row.
+	pub fn edge_cells(&self, e: usize) -> (usize, usize) {
+		let (w, h) = (self.width, self.height);
+		let vertical = (h - 1) * w;
+		if e < vertical {
+			(e, e + w)
+		} else {
+			let (r, c) = ((e - vertical) / (w - 1), (e - vertical) % (w - 1));
+			(self.cell(r, c), self.cell(r, c + 1))
+		}
+	}
+
+	/// The edge between two adjacent cells.
+	pub fn edge_between(&self, a: usize, b: usize) -> Option<usize> {
+		let (a, b) = (a.min(b), a.max(b));
+		let w = self.width;
+		if b == a + w {
+			Some(a)
+		} else if b == a + 1 && b % w != 0 {
+			Some((self.height - 1) * w + (a / w) * (w - 1) + a % w)
+		} else {
+			None
+		}
+	}
+
 	/// Cells reachable from `sources` through cells satisfying `pass` (the
 	/// sources themselves are always reached).
 	pub fn flood(&self, sources: &[usize], pass: impl Fn(usize) -> bool) -> Vec<bool> {
@@ -187,24 +219,18 @@ impl Puzzle {
 }
 
 impl Solution {
-	/// The wall string the site hashes: `y`/`n` for each wall between
-	/// vertically adjacent cells, then for each wall between horizontally
-	/// adjacent cells.
+	/// The wall string the site hashes: `y`/`n` for each edge in
+	/// [`Puzzle::edge_cells`] order.
 	pub fn site_walls(&self, puzzle: &Puzzle) -> String {
-		let (w, h) = (puzzle.width, puzzle.height);
-		let mark = |a: usize, b: usize| if self.owner[a] != self.owner[b] { 'y' } else { 'n' };
-		let mut s = String::with_capacity(2 * w * h);
-		for r in 1..h {
-			for c in 0..w {
-				s.push(mark(puzzle.cell(r - 1, c), puzzle.cell(r, c)));
-			}
-		}
-		for r in 0..h {
-			for c in 1..w {
-				s.push(mark(puzzle.cell(r, c - 1), puzzle.cell(r, c)));
-			}
-		}
-		s
+		(0..puzzle.num_edges())
+			.map(|e| if self.is_wall(puzzle, e) { 'y' } else { 'n' })
+			.collect()
+	}
+
+	/// Whether the edge `e` separates two galaxies.
+	pub fn is_wall(&self, puzzle: &Puzzle, e: usize) -> bool {
+		let (a, b) = puzzle.edge_cells(e);
+		self.owner[a] != self.owner[b]
 	}
 
 	/// The site's `hashedSolution` for this solution: md5(task + walls).
@@ -233,6 +259,12 @@ mod tests {
 		assert_eq!(p.mirror(6, p.cell(3, 3)), Some(p.cell(4, 4)));
 		assert_eq!(p.mirror(6, p.cell(0, 0)), None);
 		assert_eq!(p.neighbors(0).collect::<Vec<_>>(), [5, 1]);
+		for e in 0..p.num_edges() {
+			let (a, b) = p.edge_cells(e);
+			assert_eq!(p.edge_between(a, b), Some(e));
+			assert_eq!(p.edge_between(b, a), Some(e));
+		}
+		assert_eq!(p.edge_between(4, 5), None);
 	}
 
 	#[test]
