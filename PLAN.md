@@ -41,7 +41,7 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
        MUS over marks, deduction chain).
 6. [x] Formats: puzz.link tentaisho import/export; bookmarklet code format.
 7. [x] WASM API + web UI (board, input, undo/redo, buttons, highlights, RU/EN, localStorage, win).
-8. [ ] Bookmarklet for puzzle-galaxies.com, tested with Playwright on the real site (sparingly).
+8. [x] Bookmarklet for puzzle-galaxies.com, tested with Playwright on the real site (sparingly).
 9. [ ] Generator (unique solution, size, difficulty by hint levels).
 10. [ ] Polish: mobile layout, screenshots checked, README with usage; send to Telegram.
 
@@ -58,3 +58,6 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
 - 02:36 step 7 done (and a first generator, step 9): `wasm/` JSON API, `web/` UI, `tools/build_web.py`
   -> dist/galaxies.html (371 KiB). Playwright test `tools/browser/test_ui.js` (desktop + Pixel 7) passes.
   Fixed an engine bug found by the UI test: cells fixed by geometry never triggered the wall rule.
+- 02:40 step 8 done: bookmarklet checked on the real site (`tools/browser/test_bookmarklet.js`, one
+  page load, third-party requests blocked). Contradiction fallback no longer searches: with a unique
+  solution a single wrong mark is already contradictory.

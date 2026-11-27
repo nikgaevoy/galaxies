@@ -254,20 +254,11 @@ pub fn contradiction(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> Contrad
 			difficulty,
 		};
 	}
-	// Only search finds it: shrink with search.
-	let mut set: Vec<Mark> = marks.to_vec();
-	let mut i = 0;
-	while i < set.len() {
-		let mut fewer = set.clone();
-		fewer.remove(i);
-		if search::solve(p, &fewer, 1).solutions.is_empty() {
-			set = fewer;
-		} else {
-			i += 1;
-		}
-	}
+	// The solution is unique, so any wrong mark alone has no solution; the
+	// rules just cannot show it in a short chain.
+	let wrong = marks.iter().rev().find(|m| is_wrong(p, solution, m)).unwrap();
 	ContradictionOutcome::Contradiction {
-		marks: set.iter().map(|m| m.edge).collect(),
+		marks: vec![wrong.edge],
 		steps: Vec::new(),
 		difficulty: Difficulty::Search,
 	}
