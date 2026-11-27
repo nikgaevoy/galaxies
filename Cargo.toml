@@ -1,0 +1,8 @@
+[package]
+name = "galaxies"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+md5 = "0.8.1"
+pindakaas = { version = "0.6.1", features = ["external-propagation"] }

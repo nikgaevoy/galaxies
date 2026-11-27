@@ -1,0 +1,48 @@
+# Galaxies: plan of the player helper
+
+Goal agreed with the user (2026-11-27): a standalone, self-contained HTML page (Rust core compiled to
+WASM, embedded) to play Galaxies with a helper. It must work on Android phones (opened as a file from
+Telegram, touch input) and on desktop (mouse, keyboard). UI is bilingual: RU/EN with a switch.
+
+Features the user asked for:
+- **Errors, by button, two kinds:**
+  1. "tail": the first wrong move in the history and every move after it, highlighted *without*
+     singling out which of them are wrong (fewer spoilers); plus "roll back to before the error".
+  2. "contradiction by the rules": a minimal set of the player's marks that together violate the
+     rules, and the chain of deductions leading to the contradiction.
+- **Stepped hints:** 1) where to look (highlight an area), 2) what follows (a wall / no-wall),
+  3) why (highlight the premises + short text). Each level on request.
+- **Puzzle sources:** paste a puzzle-galaxies.com task (+ size) or a puzz.link URL; a bookmarklet that
+  grabs the puzzle (and progress) on puzzle-galaxies.com; an own generator with unique solutions.
+
+The user returns around 2026-11-27 07:40 UTC. When the final result is ready earlier, send it with
+`tg-send dist/galaxies.html -c "..."` (tg-send only sends files) and stop the loop.
+
+## Architecture
+
+- `src/` core, pure Rust (must build for wasm32-unknown-unknown): puzzle + formats, propagation
+  engine with recorded reasons, search-based solver (uniqueness), hints, error analysis, generator.
+- CaDiCaL (pindakaas) stays as a native-only cargo feature `sat` for cross-checking and benches.
+- `wasm/` cdylib with a tiny C-ABI + JSON API (no wasm-bindgen needed).
+- `web/` HTML/CSS/JS; `tools/build_web.py` inlines JS, CSS and the base64 WASM into
+  `dist/galaxies.html`.
+- UI tests with Playwright: `tools/browser/` (npm playwright + headless chromium are installed).
+
+## Steps (update the status as you go)
+
+1. [ ] Split features: `sat` (pindakaas) optional; core builds for wasm32.
+2. [ ] Propagation engine with reasons (domains per cell; rules: centers, symmetry, mirror of fixed
+       cells, reachability, articulation points, player's walls / X). Shared by preprocessing,
+       solver, hints and errors. Tests against the corpus.
+3. [ ] Pure-Rust solver: propagation + DFS; count solutions up to 2. Cross-check with CaDiCaL.
+4. [ ] Hint engine: from a player state (walls/X), find the easiest derivable unmarked wall/X with
+       level (local rules < connectivity < trial) and an explanation (premises, text RU/EN).
+5. [ ] Error analysis: tail (first wrong move in history) and minimal contradiction (deletion-based
+       MUS over marks, deduction chain).
+6. [ ] Formats: puzz.link tentaisho import/export; bookmarklet code format.
+7. [ ] WASM API + web UI (board, input, undo/redo, buttons, highlights, RU/EN, localStorage, win).
+8. [ ] Bookmarklet for puzzle-galaxies.com, tested with Playwright on the real site (sparingly).
+9. [ ] Generator (unique solution, size, difficulty by hint levels).
+10. [ ] Polish: mobile layout, screenshots checked, README with usage; send to Telegram.
+
+## Log

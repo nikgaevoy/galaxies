@@ -1,0 +1,119 @@
+use std::{fs, process::ExitCode, time::Duration};
+
+use galaxies::{puzzle::Puzzle, solve::solve};
+
+const USAGE: &str = "usage:
+  galaxies solve TASK WIDTH HEIGHT [HASH]   solve a puzzle-galaxies.com task
+  galaxies bench FILE                       solve every `label width height task hash` line";
+
+fn main() -> ExitCode {
+	let args: Vec<String> = std::env::args().skip(1).collect();
+	let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+		["solve", task, w, h] => cmd_solve(task, w, h, None),
+		["solve", task, w, h, hash] => cmd_solve(task, w, h, Some(hash)),
+		["bench", file] => cmd_bench(file),
+		_ => Err(USAGE.to_string()),
+	};
+	match result {
+		Ok(true) => ExitCode::SUCCESS,
+		Ok(false) => ExitCode::FAILURE,
+		Err(e) => {
+			eprintln!("{e}");
+			ExitCode::from(2)
+		}
+	}
+}
+
+fn parse_puzzle(task: &str, w: &str, h: &str) -> Result<Puzzle, String> {
+	let dim = |s: &str| s.parse::<usize>().map_err(|e| format!("bad size {s:?}: {e}"));
+	Puzzle::from_site_task(task, dim(w)?, dim(h)?)
+}
+
+fn ms(d: Duration) -> f64 {
+	d.as_secs_f64() * 1e3
+}
+
+fn cmd_solve(task: &str, w: &str, h: &str, hash: Option<&str>) -> Result<bool, String> {
+	let puzzle = parse_puzzle(task, w, h)?;
+	print!("{}", puzzle.render(None));
+	let report = solve(&puzzle, true);
+	let s = &report.stats;
+	println!(
+		"{} galaxies, {} of {} cells fixed by preprocessing, {} vars, {} clauses",
+		puzzle.num_galaxies(),
+		s.fixed_cells,
+		puzzle.num_cells(),
+		s.vars,
+		s.clauses
+	);
+	println!(
+		"theory: {} checks, {} cuts; time: preprocess {:.2} ms, solve {:.2} ms",
+		s.checks,
+		s.cuts,
+		ms(s.preprocess_time),
+		ms(s.solve_time)
+	);
+	let Some(solution) = &report.solution else {
+		println!("no solution");
+		return Ok(false);
+	};
+	print!("{}", puzzle.render(Some(solution)));
+	let mut ok = true;
+	if let Some(other) = &report.other {
+		println!("NOT unique, another solution:");
+		print!("{}", puzzle.render(Some(other)));
+		ok = false;
+	} else {
+		println!("unique");
+	}
+	if let Some(hash) = hash {
+		let matches = solution.site_hash(&puzzle, task) == hash;
+		println!("site hash: {}", if matches { "match" } else { "MISMATCH" });
+		ok &= matches;
+	}
+	Ok(ok)
+}
+
+fn cmd_bench(file: &str) -> Result<bool, String> {
+	let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+	println!(
+		"{:<13} {:>5} {:>4} {:>6} {:>5} {:>6} {:>6} {:>5} {:>9} {:>7}",
+		"label", "size", "K", "fixed", "vars", "clause", "checks", "cuts", "time ms", "result"
+	);
+	let (mut total, mut failed) = (0, 0);
+	for (lineno, line) in text.lines().enumerate() {
+		let fields: Vec<&str> = line.split_whitespace().collect();
+		let [label, w, h, task, hash] = fields[..] else {
+			if !fields.is_empty() {
+				eprintln!("{file}:{}: expected 5 fields", lineno + 1);
+			}
+			continue;
+		};
+		let puzzle = parse_puzzle(task, w, h)?;
+		let report = solve(&puzzle, true);
+		let s = &report.stats;
+		let result = match &report.solution {
+			None => "NO SOL",
+			Some(_) if report.other.is_some() => "NOT UNQ",
+			Some(sol) if sol.site_hash(&puzzle, task) != hash => "BAD HASH",
+			Some(_) => "ok",
+		};
+		total += 1;
+		failed += usize::from(result != "ok");
+		println!(
+			"{:<13} {:>5} {:>4} {:>5}% {:>5} {:>6} {:>6} {:>5} {:>9.2} {:>7}",
+			label,
+			format!("{w}x{h}"),
+			puzzle.num_galaxies(),
+			100 * s.fixed_cells / puzzle.num_cells(),
+			s.vars,
+			s.clauses,
+			s.checks,
+			s.cuts,
+			ms(s.preprocess_time + s.solve_time),
+			result
+		);
+	}
+	println!("{} of {total} solved, unique and matching the site's hash", total - failed);
+	Ok(failed == 0)
+}

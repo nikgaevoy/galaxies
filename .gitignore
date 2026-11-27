@@ -1,0 +1,6 @@
+/target
+/research
+/fetched
+/dist
+__pycache__/
+node_modules/
