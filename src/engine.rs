@@ -830,10 +830,15 @@ impl<'p> Engine<'p> {
 		}
 	}
 
-	/// Facts behind the current contradiction: the cell has no candidate.
+	/// Facts behind the current contradiction: the cell could only be in the
+	/// galaxy removed last, and cannot be in it either.
 	pub fn contradiction_premises(&self) -> Vec<Fact> {
-		match self.contradiction {
-			Some(cell) => self.raw_candidates(cell).map(|k| Fact::Out(cell, k)).collect(),
+		let Some(cell) = self.contradiction else {
+			return Vec::new();
+		};
+		match self.trail.iter().rev().find(|&&(c, _)| c == cell) {
+			Some(&(_, k)) => vec![Fact::In(cell, k), Fact::Out(cell, k)],
+			// No candidate even geometrically.
 			None => Vec::new(),
 		}
 	}
