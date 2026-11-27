@@ -39,7 +39,7 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
        level (local rules < connectivity < trial) and an explanation (premises, text RU/EN).
 5. [x] Error analysis: tail (first wrong move in history) and minimal contradiction (deletion-based
        MUS over marks, deduction chain).
-6. [ ] Formats: puzz.link tentaisho import/export; bookmarklet code format.
+6. [x] Formats: puzz.link tentaisho import/export; bookmarklet code format.
 7. [ ] WASM API + web UI (board, input, undo/redo, buttons, highlights, RU/EN, localStorage, win).
 8. [ ] Bookmarklet for puzzle-galaxies.com, tested with Playwright on the real site (sparingly).
 9. [ ] Generator (unique solution, size, difficulty by hint levels).
@@ -53,3 +53,5 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
 - 02:22 steps 4-5 done: `assist.rs`. Playing all 80 corpus puzzles up to 15x15 by hints only: 14200
   hints, all right (local 12915, connectivity 1258, trial 27, search 0), slowest 23 ms native.
   Contradictions: deletion-based minimal mark sets, checked by search. The tail is done in JS.
+- 02:31 step 6 done: `formats.rs`: site task encode/decode, puzz.link tentaisho decode/encode
+  (mirrors pzprjs decodeDot/encodeDot; empty cells rejected), code `galaxies:W:H:TASK[:PROGRESS]`.
