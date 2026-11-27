@@ -35,6 +35,9 @@ async function run(browser, name, contextOptions, scale) {
 	page.on("dialog", (d) => d.accept());
 	await page.goto(page_url + "#" + encodeURIComponent("cdcntdwd 5 5"));
 	await page.waitForSelector("body[data-ready='1']", { timeout: 20000 });
+	// The rules open on the first visit; close them.
+	const rulesOpen = await page.evaluate(() => $("dlg-rules").open);
+	await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach((d) => d.close()));
 	const touch = !!contextOptions.hasTouch;
 	const click = async (e, opts) => {
 		const p = await edgePoint(page, e);
@@ -42,6 +45,7 @@ async function run(browser, name, contextOptions, scale) {
 		else await page.mouse.click(p.x, p.y, opts);
 	};
 
+	check(rulesOpen, `${name}: the rules open on the first visit`);
 	check((await page.locator("#board circle.center").count()) === 8, `${name}: 8 centers drawn`);
 	const walls = await page.evaluate(() => S.p.walls);
 	const lockedEdges = await page.evaluate(() => Array.from(S.locked));
@@ -58,9 +62,9 @@ async function run(browser, name, contextOptions, scale) {
 
 	// Cross: right click on desktop, mode button on touch.
 	if (touch) {
-		await page.click("#btn-mode");
+		await page.click("[data-tool='cross']");
 		await click(openEdge);
-		await page.click("#btn-mode");
+		await page.click("[data-tool='wall']");
 	} else {
 		await click(openEdge, { button: "right" });
 	}
@@ -149,7 +153,7 @@ async function run(browser, name, contextOptions, scale) {
 	// Brush: pick a color at a center, paint a cell and its mirror, see crosses.
 	await page.click("#btn-more");
 	await page.click("#more-reset");
-	await page.click("#btn-tool");
+	await page.click("[data-tool='brush']");
 	check(await page.locator("#brushbar").isVisible(), `${name}: brush bar shown`);
 	const plan = await page.evaluate(() => {
 		// A galaxy with a non-center cell whose mirror is another cell.
@@ -196,7 +200,7 @@ async function run(browser, name, contextOptions, scale) {
 	check((await page.evaluate((w) => S.overlay.paints.some(([c]) => c === w.c), wrongPaint)), `${name}: the contradiction includes the wrong paint`);
 	await page.screenshot({ path: `${out}/${name}-brush-contra.png` });
 	await page.click("#brush-sym");
-	await page.click("#btn-tool");
+	await page.click("[data-tool='wall']");
 	await page.click("#btn-more");
 	await page.click("#more-solution");
 

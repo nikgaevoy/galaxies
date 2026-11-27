@@ -382,14 +382,7 @@ impl<'p> Engine<'p> {
 			}
 			r
 		}
-		let mut wall = vec![None; p.num_edges()];
-		for (i, m) in self.marks.iter().enumerate() {
-			if let Mark::Edge { edge, kind: MarkKind::Wall } = *m
-				&& edge < p.num_edges()
-			{
-				wall[edge] = Some(i);
-			}
-		}
+		let wall = player_walls(p, &self.marks);
 		if wall.iter().all(Option::is_none) {
 			return Ok(());
 		}
@@ -423,13 +416,18 @@ impl<'p> Engine<'p> {
 			}
 			let mut premises: Vec<Fact> = Vec::new();
 			for (e, w) in wall.iter().enumerate() {
-				if let Some(i) = w {
+				if let Some(marks) = w {
 					let (a, b) = p.edge_cells(e);
 					if (roots[a] == r) != (roots[b] == r) {
-						premises.push(Fact::Mark(*i));
+						premises.extend(marks.iter().map(|&i| Fact::Mark(i)));
 					}
 				}
 			}
+			premises.sort_unstable_by_key(|f| match f {
+				Fact::Mark(i) => *i,
+				_ => 0,
+			});
+			premises.dedup();
 			let id = self.add_reason(Rule::Region, k, true, cells.clone(), premises);
 			for c in cells {
 				self.force_in(c, k, id)?;
@@ -1077,6 +1075,31 @@ impl<'p> Engine<'p> {
 	}
 }
 
+/// The walls the player has: wall marks, and edges between cells painted in
+/// different colors. For each edge, the marks that make it a wall.
+pub fn player_walls(p: &Puzzle, marks: &[Mark]) -> Vec<Option<Vec<usize>>> {
+	let mut wall: Vec<Option<Vec<usize>>> = vec![None; p.num_edges()];
+	let mut painted: Vec<Option<(Galaxy, usize)>> = vec![None; p.num_cells()];
+	for (i, m) in marks.iter().enumerate() {
+		match *m {
+			Mark::Edge { edge, kind: MarkKind::Wall } if edge < p.num_edges() => wall[edge] = Some(vec![i]),
+			Mark::Paint { cell, galaxy } if cell < p.num_cells() => painted[cell] = Some((galaxy, i)),
+			_ => {}
+		}
+	}
+	for (e, w) in wall.iter_mut().enumerate() {
+		let (a, b) = p.edge_cells(e);
+		if w.is_none()
+			&& let (Some((ka, i)), Some((kb, j))) = (painted[a], painted[b])
+			&& ka != kb
+		{
+			*w = Some(vec![i, j]);
+		}
+	}
+	wall
+}
+
+/// Indices of set bits.
 fn bits(words: &[u64]) -> impl Iterator<Item = usize> + '_ {
 	words.iter().enumerate().flat_map(|(w, &word)| {
 		let mut bits = word;

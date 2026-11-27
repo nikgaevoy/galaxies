@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-	engine::{Cell, Engine, Fact, Galaxy, Level, Mark, MarkKind, ReasonId, Rule},
+	engine::{self, Cell, Engine, Fact, Galaxy, Level, Mark, MarkKind, ReasonId, Rule},
 	puzzle::{Puzzle, Solution},
 };
 
@@ -120,13 +120,9 @@ pub fn hint(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> HintOutcome {
 	if marks.iter().any(|m| is_wrong(p, solution, m)) {
 		return HintOutcome::Errors;
 	}
-	let walled: HashSet<usize> = marks
-		.iter()
-		.filter_map(|m| match *m {
-			Mark::Edge { edge, kind: MarkKind::Wall } => Some(edge),
-			_ => None,
-		})
-		.collect();
+	// Walls the player has, also those between cells painted differently.
+	let walled: HashSet<usize> =
+		engine::player_walls(p, marks).iter().enumerate().filter(|(_, w)| w.is_some()).map(|(e, _)| e).collect();
 	let open_walls: Vec<usize> = (0..p.num_edges()).filter(|&e| solution.is_wall(p, e) && !walled.contains(&e)).collect();
 	if open_walls.is_empty() {
 		return HintOutcome::Done;
@@ -681,6 +677,14 @@ mod tests {
 	fn hints_solve_hard_puzzle() {
 		let levels = play_with_hints("emdsnend", 5, 5);
 		assert!(levels.iter().all(|&l| l <= Difficulty::Trial), "{levels:?}");
+	}
+
+	#[test]
+	fn painted_walls_count_as_marked() {
+		let (p, s) = site("cdcntdwd", 5, 5);
+		// Paint every cell: all walls are there, nothing left to hint.
+		let marks: Vec<Mark> = (0..p.num_cells()).map(|c| Mark::Paint { cell: c, galaxy: s.owner[c] }).collect();
+		assert!(matches!(hint(&p, &s, &marks), HintOutcome::Done));
 	}
 
 	#[test]

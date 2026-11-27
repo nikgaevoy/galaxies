@@ -41,8 +41,7 @@ const S = {
 	pos: 0, // moves applied
 	paint: null, // per cell: galaxy painted, or -1
 	lang: "ru",
-	mode: "wall", // what a tap on an edge places
-	tool: "line", // "line": walls and crosses; "brush": painting cells
+	tool: "wall", // what a tap or a left click does: "wall", "cross" or "brush"
 	brush: null, // galaxy being painted with
 	sym: true, // also paint the mirror cell
 	overlay: null,
@@ -74,7 +73,7 @@ function save() {
 				history: S.history,
 				pos: S.pos,
 				lang: S.lang,
-				mode: S.mode,
+				tool: S.tool,
 				sym: S.sym,
 			}),
 		);
@@ -143,8 +142,19 @@ function edgeIndex(a, b) {
 	return -1;
 }
 
+/** A wall that follows from painting: its cells have different colors. */
+function paintWall(e) {
+	const [a, b] = S.p.edges[e];
+	return S.paint[a] >= 0 && S.paint[b] >= 0 && S.paint[a] !== S.paint[b];
+}
+
+/** A wall the player has: marked by hand or following from painting. */
+function hasWall(e) {
+	return S.marks[e] === 1 || paintWall(e);
+}
+
 function isSolved() {
-	return S.p.walls.every((wall, e) => (wall ? S.marks[e] === 1 : S.marks[e] !== 1));
+	return S.p.walls.every((wall, e) => wall === hasWall(e));
 }
 
 function isWrong(e) {
@@ -288,7 +298,7 @@ function galaxyFills() {
 	const parent = Array.from({ length: n }, (_, i) => i);
 	const find = (x) => (parent[x] === x ? x : (parent[x] = find(parent[x])));
 	S.p.edges.forEach(([a, b], e) => {
-		if (S.marks[e] !== 1) parent[find(a)] = find(b);
+		if (!hasWall(e)) parent[find(a)] = find(b);
 	});
 	const comps = new Map();
 	for (let c = 0; c < n; c++) {
@@ -335,9 +345,10 @@ function render() {
 	}
 	let marks = "";
 	S.marks.forEach((k, e) => {
-		if (!k) return;
+		const auto = k !== 1 && paintWall(e);
+		if (!k && !auto) return;
 		const [x1, y1, x2, y2] = edgeLine(e);
-		if (k === 1) marks += `<line class="wall" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+		if (k === 1 || auto) marks += `<line class="wall${auto ? " auto" : ""}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
 		else {
 			const mx = (x1 + x2) / 2;
 			const my = (y1 + y2) / 2;
@@ -535,23 +546,32 @@ function paintChanges(c, value) {
 	return out;
 }
 
-/** Brush tool: pick a color at a center or a colored cell, or paint. */
-function brushDown(x, y) {
+/** Picks a galaxy's color and paints its center cells (always that color). */
+function pickBrush(k) {
+	S.brush = k;
+	applyChanges(centerCells(k).map((c) => ({ c, to: k })), false);
+	render();
+}
+
+/** Brush tool: pick a color at a center or a colored cell, or paint (or
+ * erase, with `erase`). */
+function brushDown(x, y, erase) {
 	const k = centerAt(x, y);
 	if (k >= 0) {
-		S.brush = S.brush === k ? null : k;
-		render();
+		if (S.brush === k) {
+			S.brush = null;
+			render();
+		} else pickBrush(k);
 		return null;
 	}
 	const c = cellAt(x, y);
 	if (c < 0) return null;
+	if (erase) return S.paint[c] >= 0 ? { value: -1, last: c, first: paintChanges(c, -1) } : null;
 	if (S.brush === null) {
 		const owner = galaxyFills();
 		const picked = S.paint[c] >= 0 ? S.paint[c] : owner[c];
-		if (picked >= 0) {
-			S.brush = picked;
-			render();
-		} else toast(t("pick_color"));
+		if (picked >= 0) pickBrush(picked);
+		else toast(t("pick_color"));
 		return null;
 	}
 	const value = S.paint[c] === S.brush ? -1 : S.brush;
@@ -563,7 +583,7 @@ svg.addEventListener("pointerdown", (ev) => {
 	const { x, y } = toBoard(ev);
 	if (S.tool === "brush") {
 		ev.preventDefault();
-		const drag = brushDown(x, y);
+		const drag = brushDown(x, y, ev.button === 2);
 		if (drag) {
 			S.drag = { value: drag.value, last: drag.last, id: ev.pointerId, brush: true, group: null };
 			applyDrag(drag.first);
@@ -583,7 +603,10 @@ svg.addEventListener("pointerdown", (ev) => {
 	const e = edgeAt(x, y, 0.3);
 	if (e < 0) return;
 	ev.preventDefault();
-	const kind = ev.button === 2 || ev.shiftKey ? 2 : 1;
+	if (paintWall(e)) return toast(t("auto_wall"));
+	// The right button (or Shift) places the other kind of mark.
+	const other = ev.button === 2 || ev.shiftKey;
+	const kind = (S.tool === "cross") !== other ? 2 : 1;
 	const value = S.marks[e] === kind ? 0 : kind;
 	S.drag = { value, last: e, id: ev.pointerId, group: null };
 	try {
@@ -611,7 +634,7 @@ svg.addEventListener("pointermove", (ev) => {
 	const e = edgeAt(x, y, 0.25);
 	if (e < 0 || e === S.drag.last) return;
 	S.drag.last = e;
-	applyDrag([{ e, to: S.drag.value }]);
+	if (!paintWall(e)) applyDrag([{ e, to: S.drag.value }]);
 });
 
 svg.addEventListener("pointerup", (ev) => {
@@ -622,7 +645,8 @@ svg.addEventListener("pointerup", (ev) => {
 	const { x, y } = toBoard(ev);
 	const e = edgeAt(x, y, 0.5);
 	if (e < 0) return;
-	const kind = S.mode === "cross" ? 2 : 1;
+	if (paintWall(e)) return toast(t("auto_wall"));
+	const kind = S.tool === "cross" ? 2 : 1;
 	applyChanges([{ e, to: S.marks[e] === kind ? 0 : kind }], false);
 });
 
@@ -639,6 +663,7 @@ document.addEventListener("keydown", (ev) => {
 	if (mod && ev.key.toLowerCase() === "z" && !ev.shiftKey) (undo(), ev.preventDefault());
 	else if (mod && (ev.key.toLowerCase() === "y" || (ev.key.toLowerCase() === "z" && ev.shiftKey))) (redo(), ev.preventDefault());
 	else if (!mod && ev.key.toLowerCase() === "h") onHint();
+	else if (!mod && { w: 1, x: 1, b: 1 }[ev.key.toLowerCase()]) setTool({ w: "wall", x: "cross", b: "brush" }[ev.key.toLowerCase()]);
 });
 
 // ---------------------------------------------------------------- panel
@@ -961,15 +986,21 @@ $("btn-redo").addEventListener("click", redo);
 $("btn-hint").addEventListener("click", onHint);
 $("btn-tail").addEventListener("click", onTail);
 $("btn-contra").addEventListener("click", onContra);
-$("btn-tool").addEventListener("click", () => {
-	S.tool = S.tool === "line" ? "brush" : "line";
+function setTool(tool) {
+	S.tool = tool;
 	applyTexts();
 	render();
-});
+	save();
+}
+
+for (const b of document.querySelectorAll("#tools [data-tool]")) b.addEventListener("click", () => setTool(b.dataset.tool));
+
 $("brush-sym").addEventListener("change", () => {
 	S.sym = $("brush-sym").checked;
 	save();
 });
+
+$("btn-rules").addEventListener("click", () => openDialog("dlg-rules"));
 
 function updateBrushBar() {
 	$("brushbar").hidden = S.tool !== "brush";
@@ -980,11 +1011,6 @@ function updateBrushBar() {
 	$("brush-hint").textContent = t(S.brush !== null ? "brush_chosen" : "pick_color");
 }
 
-$("btn-mode").addEventListener("click", () => {
-	S.mode = S.mode === "wall" ? "cross" : "wall";
-	applyTexts();
-	save();
-});
 $("btn-lang").addEventListener("click", () => {
 	S.lang = S.lang === "ru" ? "en" : "ru";
 	applyTexts();
@@ -996,10 +1022,8 @@ function applyTexts() {
 	for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
 	for (const el of document.querySelectorAll("[data-t-title]")) el.title = t(el.dataset.tTitle);
 	$("btn-lang").textContent = S.lang === "ru" ? "EN" : "RU";
-	$("btn-mode").textContent = t(S.mode === "wall" ? "mode_wall" : "mode_cross");
-	$("btn-mode").classList.toggle("on", S.mode === "cross");
-	$("btn-mode").hidden = S.tool === "brush";
-	$("btn-tool").classList.toggle("on", S.tool === "brush");
+	for (const b of document.querySelectorAll("#tools [data-tool]")) b.classList.toggle("on", b.dataset.tool === S.tool);
+	$("rules-text").innerHTML = t("rules_html");
 	$("brush-sym").checked = S.sym;
 	if (S.p) updateBrushBar();
 	$("bm-code").value = BOOKMARKLET;
@@ -1019,7 +1043,7 @@ async function main() {
 	}
 	if (saved) {
 		S.lang = saved.lang || "ru";
-		S.mode = saved.mode || "wall";
+		S.tool = ["wall", "cross", "brush"].includes(saved.tool) ? saved.tool : saved.mode === "cross" ? "cross" : "wall";
 		S.sym = saved.sym !== false;
 	} else if (!(navigator.language || "ru").startsWith("ru")) {
 		S.lang = "en";
@@ -1046,6 +1070,7 @@ async function main() {
 		const r = api({ cmd: "generate", width: 7, height: 7, difficulty: "connectivity", seed: Date.now() % 1e9 });
 		if (!r.error) setPuzzle(r);
 	}
+	if (!saved) openDialog("dlg-rules");
 	document.body.dataset.ready = "1";
 }
 

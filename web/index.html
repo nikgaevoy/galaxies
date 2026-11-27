@@ -8,19 +8,27 @@
 </head>
 <body>
 <header>
-	<h1>Galaxies</h1>
-	<span id="info"></span>
-	<button id="btn-lang" title="Language">EN</button>
+	<div class="title">
+		<h1>Galaxies</h1>
+		<div id="info"></div>
+	</div>
+	<button id="btn-new" data-t="new"></button>
+	<button id="btn-more" data-t="more"></button>
+	<button id="btn-rules" class="icon" data-t-title="rules_title">?</button>
+	<button id="btn-lang" class="icon" title="Language">EN</button>
 </header>
 
+<div id="board-wrap"><svg id="board" xmlns="http://www.w3.org/2000/svg"></svg></div>
+
 <div class="bar">
-	<button id="btn-new" data-t="new"></button>
-	<button id="btn-undo" data-t-title="undo">↶</button>
-	<button id="btn-redo" data-t-title="redo">↷</button>
-	<button id="btn-mode" data-t-title="mode_title"></button>
-	<button id="btn-tool" data-t="brush" data-t-title="brush_title"></button>
+	<div class="seg" id="tools">
+		<button data-tool="wall" data-t-title="tool_wall_title"><svg viewBox="0 0 16 16"><path d="M2 8H14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span data-t="tool_wall"></span></button>
+		<button data-tool="cross" data-t-title="tool_cross_title"><svg viewBox="0 0 16 16"><path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span data-t="tool_cross"></span></button>
+		<button data-tool="brush" data-t-title="tool_brush_title"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="currentColor" opacity=".45"/></svg><span data-t="tool_brush"></span></button>
+	</div>
 	<span class="grow"></span>
-	<button id="btn-more" data-t="more"></button>
+	<button id="btn-undo" class="icon" data-t-title="undo"><svg viewBox="0 0 16 16"><path d="M5 3L2 6L5 9M2 6H10A4 4 0 0 1 10 14H6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+	<button id="btn-redo" class="icon" data-t-title="redo"><svg viewBox="0 0 16 16"><path d="M11 3L14 6L11 9M14 6H6A4 4 0 0 0 6 14H10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 </div>
 <div class="bar" id="brushbar" hidden>
 	<span id="brush-color" class="brush-swatch"></span>
@@ -28,8 +36,6 @@
 	<span class="grow"></span>
 	<label class="check"><input type="checkbox" id="brush-sym"> <span data-t="symmetric"></span></label>
 </div>
-
-<div id="board-wrap"><svg id="board" xmlns="http://www.w3.org/2000/svg"></svg></div>
 
 <div class="bar">
 	<button id="btn-hint" class="primary" data-t="hint"></button>
@@ -94,6 +100,11 @@
 	<p><button id="more-reset" data-t="reset"></button></p>
 	<p><button id="more-link" data-t="copy_link"></button> <button id="more-code" data-t="copy_code"></button></p>
 	<p class="muted" id="more-info"></p>
+</dialog>
+
+<dialog id="dlg-rules">
+	<div class="tabs"><h2 data-t="rules_heading" style="flex:1"></h2><button data-close>✕</button></div>
+	<div id="rules-text"></div>
 </dialog>
 
 <div id="toast"></div>

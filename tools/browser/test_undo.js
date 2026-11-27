@@ -18,6 +18,9 @@ async function run(browser, name, contextOptions) {
 	page.on("dialog", (d) => d.accept());
 	await page.goto(page_url + "#" + encodeURIComponent("cdcntdwd 5 5"));
 	await page.waitForSelector("body[data-ready='1']");
+	// The rules open on the first visit; close them.
+	const rulesOpen = await page.evaluate(() => $("dlg-rules").open);
+	await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach((d) => d.close()));
 	const touch = !!contextOptions.hasTouch;
 
 	const toScreen = (x, y) =>
@@ -85,9 +88,9 @@ async function run(browser, name, contextOptions) {
 	await tap(await edgePt(rightWall));
 	await expectMove("a wall");
 	if (touch) {
-		await page.click("#btn-mode");
+		await page.click("[data-tool='cross']");
 		await tap(await edgePt(rightCross));
-		await page.click("#btn-mode");
+		await page.click("[data-tool='wall']");
 	} else await tap(await edgePt(rightCross), { button: "right" });
 	await expectMove("a cross");
 	for (let l = 0; l < 3; l++) await page.click("#btn-hint");
@@ -110,7 +113,7 @@ async function run(browser, name, contextOptions) {
 		await expectMove("a dragged line");
 	}
 	// Brush: pick a color, paint a cell with its mirror, then a stroke.
-	await page.click("#btn-tool");
+	await page.click("[data-tool='brush']");
 	const plan = await page.evaluate(() => {
 		for (let c = 0; c < S.p.owner.length; c++) {
 			const k = S.p.owner[c];
@@ -119,7 +122,13 @@ async function run(browser, name, contextOptions) {
 		}
 	});
 	await tap(await centerPt(plan.k));
-	check((await hist())[0] === snaps.length - 1, `${name}: picking a color is not a move`);
+	const centerPainted = await page.evaluate((k) => centerCells(k).every((c) => S.paint[c] === k), plan.k);
+	check(centerPainted, `${name}: picking a color paints the center's cells`);
+	await expectMove("picking a color");
+	// Picking it off and on again changes nothing.
+	await tap(await centerPt(plan.k));
+	await tap(await centerPt(plan.k));
+	check((await hist())[0] === snaps.length - 1 && (await page.evaluate(() => S.brush)) === plan.k, `${name}: picking the color again is not a move`);
 	await tap(await cellPt(plan.c));
 	await expectMove("painting a cell and its mirror");
 	{
@@ -151,7 +160,7 @@ async function run(browser, name, contextOptions) {
 	const erased = await page.evaluate((pl) => [S.paint[pl.c], S.paint[pl.m]], plan);
 	check(erased[0] === -1 && erased[1] === -1, `${name}: tapping a painted cell erases it and its mirror`);
 	await expectMove("erasing");
-	await page.click("#btn-tool");
+	await page.click("[data-tool='wall']");
 	await page.click("#btn-more");
 	await page.click("#more-solution");
 	await expectMove("showing the solution");
@@ -195,6 +204,69 @@ async function run(browser, name, contextOptions) {
 	check(len2 === n - 1 && pos2 === n - 1 && (await page.locator("#btn-redo").isDisabled()), `${name}: a new move after undo drops the redo tail (${len2}/${pos2})`);
 	await page.click("#btn-undo");
 	check((await snap()) === snaps[n - 2], `${name}: and can itself be undone`);
+
+	// Walls between colors: they come and go with the paint; hand-made walls stay.
+	await page.evaluate(() => loadInput("dizaunmhezzileygwmnzvdhezh 10 10"));
+	const oneMove = async (what, fn) => {
+		const before = (await hist())[0];
+		await fn();
+		const [len, pos] = await hist();
+		check(len === before + 1 && pos === len, `${name}: ${what} is one move`);
+	};
+	const pw = await page.evaluate(() => {
+		const w = S.p.width;
+		const usable = (c) => S.centerOf[c] < 0 && S.paint[c] < 0;
+		const neighbors = (c) =>
+			[c - w, c + w, c % w ? c - 1 : -1, c % w < w - 1 ? c + 1 : -1].filter((q) => q >= 0 && q < S.p.owner.length);
+		for (let x = 0; x < S.p.owner.length; x++) {
+			if (!usable(x)) continue;
+			const ns = neighbors(x).filter((q) => usable(q) && !S.marks[edgeIndex(x, q)]);
+			if (ns.length < 2) continue;
+			const [y, z] = ns;
+			const a = S.p.owner[x];
+			const b = S.p.centers.findIndex((_, k) => k !== a);
+			return { x, y, z, a, b, exy: edgeIndex(x, y), exz: edgeIndex(x, z) };
+		}
+	});
+	check(!!pw, `${name}: cells for the painted walls test`);
+	await page.click("[data-tool='wall']");
+	await oneMove("a hand-made wall", async () => tap(await edgePt(pw.exz)));
+	await page.click("[data-tool='brush']");
+	if (await page.evaluate(() => S.sym)) await page.click("#brush-sym");
+	const pick = async (k) => {
+		if ((await page.evaluate(() => S.brush)) === k) return;
+		await tap(await centerPt(k));
+	};
+	await pick(pw.a);
+	await oneMove("painting x", async () => tap(await cellPt(pw.x)));
+	await pick(pw.b);
+	await oneMove("painting y in another color", async () => tap(await cellPt(pw.y)));
+	const autoWall = () => page.evaluate((pw) => [hasWall(pw.exy), S.marks[pw.exy], document.querySelectorAll("#board .wall.auto").length], pw);
+	let [has, mark, drawn] = await autoWall();
+	check(has && mark === 0 && drawn > 0, `${name}: a wall appears between different colors (${has}, mark ${mark}, drawn ${drawn})`);
+	await oneMove("painting z in that other color", async () => tap(await cellPt(pw.z)));
+	await page.click("[data-tool='wall']");
+	const movesBefore = (await hist())[0];
+	await tap(await edgePt(pw.exy));
+	check((await hist())[0] === movesBefore && (await autoWall())[0], `${name}: clicking a painted wall changes nothing`);
+	await page.click("[data-tool='brush']");
+	await oneMove("erasing y", async () => tap(await cellPt(pw.y)));
+	[has, mark] = await autoWall();
+	check(!has && mark === 0, `${name}: the wall goes away with the paint`);
+	await oneMove("erasing z", async () => tap(await cellPt(pw.z)));
+	check((await page.evaluate((pw) => S.marks[pw.exz] === 1 && hasWall(pw.exz), pw)), `${name}: the hand-made wall stays`);
+	await page.click("#btn-undo");
+	await page.click("#btn-undo");
+	check((await autoWall())[0], `${name}: undoing the erasing brings the wall back`);
+	await page.click("#btn-redo");
+	await page.click("#btn-redo");
+	check(!(await autoWall())[0], `${name}: redoing removes it again`);
+
+	// Painting every cell right solves the puzzle without hand-made walls.
+	await page.click("#btn-more");
+	await page.click("#more-reset");
+	await page.evaluate(() => applyChanges(S.p.owner.map((k, c) => ({ c, to: k })), false));
+	check((await page.evaluate(() => isSolved())) && (await page.locator("#panel").innerText()).includes("🎉"), `${name}: painting every cell right solves it`);
 
 	check(errors.length === 0, `${name}: no page errors ${errors.join(" | ")}`);
 	await context.close();

@@ -1,18 +1,38 @@
 // Interface texts. {name} is replaced by a parameter.
 const TEXTS = {
 	ru: {
+		tool_wall: "Стена",
+		tool_cross: "Крестик",
+		tool_brush: "Кисть",
+		tool_wall_title: "Касание ребра ставит стену (W)",
+		tool_cross_title: "Касание ребра ставит крестик: стены нет (X)",
+		tool_brush_title: "Раскраска клеток в цвета галактик (B)",
+		rules_title: "Правила и управление",
+		rules_heading: "Galaxies: правила и управление",
+		auto_wall: "Эта стена следует из раскраски — снимите покраску, чтобы её убрать.",
+		rules_html:
+			"<h3>Правила</h3><ul>" +
+			"<li>Разделите поле на области — галактики.</li>" +
+			"<li>В каждой галактике ровно один центр (кружок). Центр бывает в клетке, на ребре или в узле.</li>" +
+			"<li>Галактика симметрична относительно своего центра: при повороте на 180° вокруг центра она переходит сама в себя.</li>" +
+			"<li>Галактика — связная область.</li></ul>" +
+			"<h3>Управление</h3><ul>" +
+			"<li><b>Стена</b> — коснитесь ребра между клетками. <b>Крестик</b> отмечает, что стены нет. Мышью можно вести по нескольким рёбрам; правая кнопка ставит другое из двух.</li>" +
+			"<li><b>Кисть</b> — коснитесь центра: выбран его цвет, а клетки центра покрасятся сами. Красьте клетки касанием или протягиванием; повторное касание (или правая кнопка) стирает. «Симметрично» красит и симметричную клетку.</li>" +
+			"<li>Между клетками разных цветов стены появляются сами и исчезают, если снять покраску; стены, поставленные вручную, остаются.</li>" +
+			"<li>Рёбра внутри центра не нажимаются: стены там не бывает.</li>" +
+			"<li>Отмена и повтор — стрелки или Ctrl+Z / Ctrl+Y. Клавиши W, X, B — стена, крестик, кисть; H — подсказка.</li></ul>" +
+			"<h3>Помощь</h3><ul>" +
+			"<li><b>Подсказка</b> — по шагам: куда смотреть, что следует, почему.</li>" +
+			"<li><b>Хвост ошибок</b> — первый неверный ход и все ходы после него.</li>" +
+			"<li><b>Противоречие</b> — минимальный набор ваших отметок, нарушающих правила, и цепочка выводов.</li></ul>",
 		new: "Новый",
 		undo: "Отменить (Ctrl+Z)",
 		redo: "Повторить (Ctrl+Y)",
-		mode_title: "Что ставит касание: стену или крестик",
-		mode_wall: "Тап: стена",
-		mode_cross: "Тап: крестик",
 		more: "Ещё",
-		brush: "Кисть",
-		brush_title: "Раскрашивать клетки в цвета галактик",
 		symmetric: "симметрично",
-		pick_color: "Коснитесь центра (или окрашенной области), чтобы выбрать цвет.",
-		brush_chosen: "Красьте клетки; касание центра меняет цвет, повторное касание клетки стирает.",
+		pick_color: "Коснитесь центра, чтобы выбрать цвет.",
+		brush_chosen: "Красьте клетки; повторное касание стирает.",
 		hint_paint: "Эта клетка — в галактике отмеченного центра.",
 		r_separate: "Соседние клетки не могут быть в одной галактике — между ними стена.",
 		r_separate_geom: "У соседних клеток нет ни одной общей возможной галактики — между ними стена.",
@@ -105,18 +125,38 @@ const TEXTS = {
 		err_wasm: "Внутренняя ошибка: {msg}",
 	},
 	en: {
+		tool_wall: "Wall",
+		tool_cross: "Cross",
+		tool_brush: "Brush",
+		tool_wall_title: "A tap on an edge places a wall (W)",
+		tool_cross_title: "A tap on an edge places a cross: no wall (X)",
+		tool_brush_title: "Paint cells in galaxy colors (B)",
+		rules_title: "Rules and controls",
+		rules_heading: "Galaxies: rules and controls",
+		auto_wall: "This wall comes from your painting: erase the paint to remove it.",
+		rules_html:
+			"<h3>Rules</h3><ul>" +
+			"<li>Divide the grid into regions: galaxies.</li>" +
+			"<li>Each galaxy has exactly one center (a circle). A center lies in a cell, on an edge or on a vertex.</li>" +
+			"<li>A galaxy is symmetric about its center: rotating it by 180° around the center gives the same region.</li>" +
+			"<li>A galaxy is connected.</li></ul>" +
+			"<h3>Controls</h3><ul>" +
+			"<li><b>Wall</b>: tap an edge between cells. A <b>cross</b> marks that there is no wall. With a mouse you can drag along several edges; the right button places the other mark.</li>" +
+			"<li><b>Brush</b>: tap a center to pick its color; the center's cells are painted at once. Paint cells by tapping or dragging; tap again (or use the right button) to erase. “Symmetric” paints the mirror cell too.</li>" +
+			"<li>Walls appear by themselves between cells of different colors and go away when you erase the paint; walls you placed by hand stay.</li>" +
+			"<li>Edges inside a center can't be clicked: there is never a wall there.</li>" +
+			"<li>Undo and redo: the arrows or Ctrl+Z / Ctrl+Y. Keys W, X, B: wall, cross, brush; H: hint.</li></ul>" +
+			"<h3>Help</h3><ul>" +
+			"<li><b>Hint</b>, step by step: where to look, what follows, why.</li>" +
+			"<li><b>Error tail</b>: the first wrong move and every move after it.</li>" +
+			"<li><b>Contradiction</b>: a minimal set of your marks that break the rules, and the chain of deductions.</li></ul>",
 		new: "New",
 		undo: "Undo (Ctrl+Z)",
 		redo: "Redo (Ctrl+Y)",
-		mode_title: "What a tap places: a wall or a cross",
-		mode_wall: "Tap: wall",
-		mode_cross: "Tap: cross",
 		more: "More",
-		brush: "Brush",
-		brush_title: "Paint cells in galaxy colors",
 		symmetric: "symmetric",
-		pick_color: "Tap a center (or a colored area) to pick a color.",
-		brush_chosen: "Paint cells; tap a center to change the color, tap a cell again to erase.",
+		pick_color: "Tap a center to pick a color.",
+		brush_chosen: "Paint cells; tap again to erase.",
 		hint_paint: "This cell is in the highlighted center's galaxy.",
 		r_separate: "The neighboring cells can't be in the same galaxy, so there is a wall between them.",
 		r_separate_geom: "The neighboring cells share no possible galaxy, so there is a wall between them.",

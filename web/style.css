@@ -57,22 +57,62 @@ body {
 header {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
 	margin-bottom: 6px;
+}
+
+header .title {
+	flex: 1;
+	min-width: 0;
 }
 
 header h1 {
 	font-size: 20px;
+	line-height: 1.1;
 	margin: 0;
 }
 
 #info {
-	flex: 1;
 	color: var(--muted);
 	font-size: 13px;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+
+button.icon {
+	min-width: 40px;
+	padding: 7px 9px;
+}
+
+button svg {
+	width: 16px;
+	height: 16px;
+	vertical-align: -3px;
+}
+
+.seg {
+	display: inline-flex;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	overflow: hidden;
+}
+
+.seg button {
+	border: none;
+	border-radius: 0;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+}
+
+.seg button + button {
+	border-left: 1px solid var(--border);
+}
+
+.seg button.on {
+	background: var(--btn-active);
+	color: var(--accent);
 }
 
 button,
@@ -158,6 +198,10 @@ button.primary {
 	stroke: var(--wall);
 	stroke-width: 4;
 	stroke-linecap: round;
+}
+
+#board .wall.auto {
+	opacity: 0.6;
 }
 
 #board .cross {
@@ -365,4 +409,18 @@ label.check {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
+}
+
+#rules-text h3 {
+	font-size: 15px;
+	margin: 12px 0 4px;
+}
+
+#rules-text ul {
+	margin: 4px 0;
+	padding-left: 20px;
+}
+
+#rules-text li {
+	margin: 3px 0;
 }
