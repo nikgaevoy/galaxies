@@ -32,3 +32,9 @@ fn corpus() {
 fn corpus_site2() {
 	check_file("corpus_site2.txt");
 }
+
+/// Hard puzzles from our generator (hashes of their intended solutions).
+#[test]
+fn hard() {
+	check_file("hard.txt");
+}

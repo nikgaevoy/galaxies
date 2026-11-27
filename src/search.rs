@@ -11,12 +11,21 @@ pub struct Found {
 	pub solutions: Vec<Solution>,
 	/// Search nodes visited.
 	pub nodes: usize,
+	/// Stop after this many nodes (0: no limit).
+	pub max_nodes: usize,
+	/// Whether the search stopped at `max_nodes` before finishing.
+	pub gave_up: bool,
 }
 
 /// Finds up to `limit` solutions consistent with `marks`.
 pub fn solve(p: &Puzzle, marks: &[Mark], limit: usize) -> Found {
+	solve_bounded(p, marks, limit, 0)
+}
+
+/// Like [`solve`], giving up after `max_nodes` search nodes (0: no limit).
+pub fn solve_bounded(p: &Puzzle, marks: &[Mark], limit: usize, max_nodes: usize) -> Found {
 	let mut engine = Engine::new(p, marks, Level::Connectivity);
-	let mut found = Found::default();
+	let mut found = Found { max_nodes, ..Found::default() };
 	search(&mut engine, limit, &mut found);
 	found
 }
@@ -24,7 +33,10 @@ pub fn solve(p: &Puzzle, marks: &[Mark], limit: usize) -> Found {
 /// Searches from the engine's current state; the state is restored after.
 pub fn search(engine: &mut Engine, limit: usize, found: &mut Found) {
 	found.nodes += 1;
-	if engine.contradiction().is_some() || found.solutions.len() >= limit {
+	if found.max_nodes > 0 && found.nodes > found.max_nodes {
+		found.gave_up = true;
+	}
+	if found.gave_up || engine.contradiction().is_some() || found.solutions.len() >= limit {
 		return;
 	}
 	let p = engine.puzzle();
@@ -51,7 +63,7 @@ pub fn search(engine: &mut Engine, limit: usize, found: &mut Found) {
 			search(engine, limit, found);
 		}
 		engine.undo(cp);
-		if found.solutions.len() >= limit {
+		if found.gave_up || found.solutions.len() >= limit {
 			return;
 		}
 	}

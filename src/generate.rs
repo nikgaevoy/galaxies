@@ -64,6 +64,11 @@ struct Shape {
 /// `target` difficulty as a bounded number of attempts gets. A `Search`
 /// target asks for the hardest puzzle found.
 pub fn generate(width: usize, height: usize, target: Difficulty, seed: u64) -> Puzzle {
+	generate_with_effort(width, height, target, seed, 1)
+}
+
+/// [`generate`] with `effort` times as many attempts at a `Search` target.
+pub fn generate_with_effort(width: usize, height: usize, target: Difficulty, seed: u64, effort: usize) -> Puzzle {
 	let mut rng = Rng::new(seed);
 	let cells = width * height;
 	// Attempts take milliseconds; bound them by the size of the grid.
@@ -73,7 +78,8 @@ pub fn generate(width: usize, height: usize, target: Difficulty, seed: u64) -> P
 		attempts = 10;
 	}
 	if target == Difficulty::Search {
-		attempts = (20_000 / cells).clamp(6, 60);
+		// Each attempt on a big grid takes a while (seconds in a browser).
+		attempts = (effort * 6_000 / cells).clamp(4, 60 * effort);
 	}
 	let shapes: &[Shape] = match target {
 		Difficulty::Local => &[Shape { max_size: 3, snake: 0 }, Shape { max_size: 5, snake: 0 }, Shape { max_size: 6, snake: 30 }],
@@ -250,7 +256,11 @@ fn make_unique(
 	let regrow = 12;
 	for round in 0..4 * width * height {
 		let p = Puzzle::new(width, height, centers.clone()).ok()?;
-		let found = search::solve(&p, &[], 2);
+		// Hard partitions can make the search explode: drop such attempts.
+		let found = search::solve_bounded(&p, &[], 2, 20_000);
+		if found.gave_up {
+			return None;
+		}
 		let other = found.solutions.into_iter().find(|s| s.owner != owner);
 		let Some(other) = other else {
 			return Some((p, owner));

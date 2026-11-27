@@ -189,7 +189,7 @@ fn cmd_corpus(w: &str, h: &str, level: &str, n: &str, first: &str) -> Result<boo
 	};
 	for seed in first..first + n {
 		let start = std::time::Instant::now();
-		let p = generate::generate(w, h, target, seed as u64);
+		let p = generate::generate_with_effort(w, h, target, seed as u64, 4);
 		let found = search::solve(&p, &[], 2);
 		if found.solutions.len() != 1 {
 			return Err(format!("seed {seed}: not unique"));
