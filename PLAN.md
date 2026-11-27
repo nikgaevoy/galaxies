@@ -42,7 +42,7 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
 6. [x] Formats: puzz.link tentaisho import/export; bookmarklet code format.
 7. [x] WASM API + web UI (board, input, undo/redo, buttons, highlights, RU/EN, localStorage, win).
 8. [x] Bookmarklet for puzzle-galaxies.com, tested with Playwright on the real site (sparingly).
-9. [ ] Generator (unique solution, size, difficulty by hint levels).
+9. [x] Generator (unique solution, size, difficulty by hint levels).
 10. [ ] Polish: mobile layout, screenshots checked, README with usage; send to Telegram.
 
 ## Log
@@ -64,3 +64,5 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
 - 02:46 generator: more attempts, galaxy sizes cycle per difficulty (wasm: 20x20 hard in ~60 ms).
   Explanations: closed-region rule, center steps hidden, steps link to premise steps; the UI shows
   an explanation as a tree (conclusion, numbered premises with "why?", back). Median 6 steps.
+- 02:50 step 9 done: generator prefers fewer single-cell galaxies; wall explanations use 2 premises when
+  a cell is known; long premise lists fold; README.md written.

@@ -55,20 +55,32 @@ pub fn generate(width: usize, height: usize, target: Difficulty, seed: u64) -> P
 		Difficulty::Connectivity => &[6, 8, 10],
 		_ => &[10, 14, 18, 24],
 	};
-	let mut best: Option<(u32, Puzzle)> = None;
+	// Ranked by distance from the target, then by single-cell galaxies.
+	let mut best: Option<((u32, usize), Puzzle)> = None;
+	let mut extra = attempts / 4;
 	for attempt in 0..attempts {
 		let max_size = sizes[attempt % sizes.len()];
-		let owner = random_partition(width, height, max_size, &mut rng);
-		let Some(p) = make_unique(width, height, owner, &mut rng) else {
+		let partition = random_partition(width, height, max_size, &mut rng);
+		let Some((p, owner)) = make_unique(width, height, partition, &mut rng) else {
 			continue;
 		};
 		let d = assist::rate(&p);
 		let miss = (d as i32 - target as i32).unsigned_abs();
-		if best.as_ref().is_none_or(|(m, _)| miss < *m) {
-			best = Some((miss, p));
+		let mut sizes_of = vec![0usize; p.num_galaxies()];
+		for &k in &owner {
+			sizes_of[k] += 1;
 		}
-		if miss == 0 {
-			break;
+		let singles = sizes_of.iter().filter(|&&n| n == 1).count();
+		let score = (miss, singles);
+		if best.as_ref().is_none_or(|(b, _)| score < *b) {
+			best = Some((score, p));
+		}
+		if best.as_ref().is_some_and(|((m, _), _)| *m == 0) {
+			// On target: a few more tries for nicer galaxies.
+			if extra == 0 {
+				break;
+			}
+			extra -= 1;
 		}
 	}
 	best.map(|(_, p)| p).unwrap_or_else(|| {
@@ -165,14 +177,14 @@ fn random_partition(width: usize, height: usize, max_size: usize, rng: &mut Rng)
 
 /// Adds centers until the puzzle with the partition's centers has a unique
 /// solution (the partition itself).
-fn make_unique(width: usize, height: usize, partition: (Vec<(usize, usize)>, Vec<usize>), rng: &mut Rng) -> Option<Puzzle> {
+fn make_unique(width: usize, height: usize, partition: (Vec<(usize, usize)>, Vec<usize>), rng: &mut Rng) -> Option<(Puzzle, Vec<usize>)> {
 	let (mut centers, mut owner) = partition;
 	for _ in 0..4 * width * height {
 		let p = Puzzle::new(width, height, centers.clone()).ok()?;
 		let found = search::solve(&p, &[], 2);
 		let other = found.solutions.into_iter().find(|s| s.owner != owner);
 		let Some(other) = other else {
-			return Some(p);
+			return Some((p, owner));
 		};
 		// Cells where the other solution differs; split one off its galaxy.
 		let mut diff: Vec<usize> = (0..owner.len()).filter(|&c| other.owner[c] != owner[c]).collect();

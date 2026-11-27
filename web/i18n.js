@@ -53,6 +53,7 @@ const TEXTS = {
 		hint_search: "Простыми правилами это не выводится — так говорит только решение.",
 		follows_from: "Это следует из:",
 		why: "почему?",
+		show_all: "Показать ещё {n}",
 		back: "назад",
 		show_trial: "Показать, как предположение ведёт к противоречию",
 		tail_none: "Ошибок нет.",
@@ -68,6 +69,8 @@ const TEXTS = {
 		level_name_search: "перебор",
 		r_center: "Эта клетка касается центра — она в его галактике.",
 		r_symmetry: "Симметричная ей клетка (относительно отмеченного центра) не может быть в этой галактике — значит, и она не может.",
+		r_symmetry_center:
+			"Симметричная ей клетка (относительно отмеченного центра) занята другим центром — значит, эта клетка не в этой галактике.",
 		r_mirror_in: "Клетка в галактике отмеченного центра — значит, и симметричная ей клетка тоже.",
 		r_unreachable: "От отмеченного центра до этих клеток не дойти по клеткам его галактики — они не в ней.",
 		r_articulation: "Любой путь от отмеченного центра к уже известной клетке его галактики проходит через эту клетку — она тоже в галактике.",
@@ -140,6 +143,7 @@ const TEXTS = {
 		hint_search: "Simple rules don't give this — only the solution says so.",
 		follows_from: "This follows from:",
 		why: "why?",
+		show_all: "Show {n} more",
 		back: "back",
 		show_trial: "Show how the assumption leads to a contradiction",
 		tail_none: "No errors.",
@@ -155,6 +159,8 @@ const TEXTS = {
 		level_name_search: "search",
 		r_center: "This cell touches the center, so it is in its galaxy.",
 		r_symmetry: "Its mirror cell (about the highlighted center) can't be in this galaxy, so this cell can't either.",
+		r_symmetry_center:
+			"Its mirror cell (about the highlighted center) belongs to another center, so this cell is not in this galaxy.",
 		r_mirror_in: "The cell is in the highlighted center's galaxy, so its mirror cell is too.",
 		r_unreachable: "These cells can't be reached from the highlighted center through cells of its galaxy, so they are not in it.",
 		r_articulation: "Every path from the highlighted center to a known cell of its galaxy goes through this cell, so it is in the galaxy too.",

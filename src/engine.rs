@@ -808,6 +808,12 @@ impl<'p> Engine<'p> {
 				if let (Some(ka), Some(kb)) = (self.fixed(a), self.fixed(b)) {
 					return vec![Fact::In(a, ka), Fact::In(b, kb)];
 				}
+				// One cell is known: the other cannot be in its galaxy.
+				for (x, y) in [(a, b), (b, a)] {
+					if let Some(k) = self.fixed(x) {
+						return vec![Fact::In(x, k), Fact::Out(y, k)];
+					}
+				}
 				self.raw_candidates(a)
 					.filter(|&k| self.raw(b, k))
 					.map(|k| {

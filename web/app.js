@@ -336,10 +336,8 @@ function current(o) {
 	return { list: top.list, step: top.list[top.idx] };
 }
 
-const BADGES = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"];
-
 function badge(i) {
-	return BADGES[i] || `(${i + 1})`;
+	return `<span class="badge">${i + 1}</span>`;
 }
 
 function stepOverlay(o, cells, edges, rings) {
@@ -351,11 +349,14 @@ function stepOverlay(o, cells, edges, rings) {
 		const [x, y] = centerXY(s.galaxy);
 		rings += `<circle class="ring" cx="${x}" cy="${y}" r="${CS * 0.32}"/>`;
 	}
-	// Number the facts this step follows from at their cells.
+	// Number the facts this step follows from at their cells (one number per cell).
+	const numbered = new Set();
 	s.premise_steps.forEach((j, i) => {
 		const p = list[j];
 		if (!p || !p.cells.length) return;
 		for (const c of p.cells) cells += cellRect(c, css("--premise"));
+		if (numbered.has(p.cells[0])) return;
+		numbered.add(p.cells[0]);
 		const [r, cc] = cellRC(p.cells[0]);
 		const x = PAD + (cc + 0.5) * CS;
 		const y = PAD + (r + 0.5) * CS;
@@ -472,11 +473,17 @@ function explanation(steps) {
 	return steps.length ? [{ list: steps, idx: steps.length - 1 }] : [];
 }
 
+/** Whether a cell touches the center of a galaxy other than `k`. */
+function isOtherCenterCell(c, k) {
+	return S.p.centers.some((_, j) => j !== k && centerCells(j).includes(c));
+}
+
 function stepText(s) {
 	switch (s.kind) {
 		case "rule":
 			if (s.rule === "trial") return t(s.positive ? "r_trial_in" : "r_trial");
 			if (s.rule === "nowall" && !s.premise_cells.length) return t("r_nowall_geom");
+			if (s.rule === "symmetry" && isOtherCenterCell(s.premise_cells[0], s.galaxy)) return t("r_symmetry_center");
 			return t("r_" + s.rule);
 		case "only":
 			return t(s.premise_steps.length ? "r_only" : "r_only_geom");
@@ -498,11 +505,15 @@ function stepsNav(o) {
 	let html = `<p>${esc(stepText(step))}</p>`;
 	if (step.premise_steps.length) {
 		html += `<p class="muted">${esc(t("follows_from"))}</p><ol class="premises">`;
-		step.premise_steps.forEach((j, i) => {
+		const shown = o.showAll ? step.premise_steps.length : 5;
+		step.premise_steps.slice(0, shown).forEach((j, i) => {
 			const p = list[j];
-			html += `<li><span class="badge">${badge(i)}</span> ${esc(stepText(p))} <button data-act="why" data-step="${j}">${esc(t("why"))}</button></li>`;
+			html += `<li>${badge(i)} ${esc(stepText(p))} <button data-act="why" data-step="${j}">${esc(t("why"))}</button></li>`;
 		});
 		html += "</ol>";
+		if (step.premise_steps.length > shown) {
+			html += `<p><button data-act="all">${esc(t("show_all", { n: step.premise_steps.length - shown }))}</button></p>`;
+		}
 	}
 	if (step.kind === "rule" && step.rule === "trial" && step.inner.length) {
 		html += `<p><button data-act="inner">${esc(t("show_trial"))}</button></p>`;
@@ -515,7 +526,11 @@ $("panel").addEventListener("click", (ev) => {
 	const act = ev.target.closest("[data-act]")?.dataset.act;
 	if (!act) return;
 	const o = S.overlay;
-	if (["why", "inner", "back"].includes(act) && o && o.nav) {
+	if (act === "all" && o) {
+		o.showAll = true;
+		refreshPanel();
+	} else if (["why", "inner", "back"].includes(act) && o && o.nav) {
+		o.showAll = false;
 		const top = o.nav[o.nav.length - 1];
 		if (act === "why") o.nav.push({ list: top.list, idx: +ev.target.closest("[data-step]").dataset.step });
 		else if (act === "inner") {
