@@ -25,3 +25,11 @@ members = ["wasm"]
 
 [profile.release]
 opt-level = 3
+
+# The WASM build of the helper.
+[profile.wasm]
+inherits = "release"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

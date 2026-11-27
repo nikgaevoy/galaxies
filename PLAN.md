@@ -40,7 +40,7 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
 5. [x] Error analysis: tail (first wrong move in history) and minimal contradiction (deletion-based
        MUS over marks, deduction chain).
 6. [x] Formats: puzz.link tentaisho import/export; bookmarklet code format.
-7. [ ] WASM API + web UI (board, input, undo/redo, buttons, highlights, RU/EN, localStorage, win).
+7. [x] WASM API + web UI (board, input, undo/redo, buttons, highlights, RU/EN, localStorage, win).
 8. [ ] Bookmarklet for puzzle-galaxies.com, tested with Playwright on the real site (sparingly).
 9. [ ] Generator (unique solution, size, difficulty by hint levels).
 10. [ ] Polish: mobile layout, screenshots checked, README with usage; send to Telegram.
@@ -55,3 +55,6 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
   Contradictions: deletion-based minimal mark sets, checked by search. The tail is done in JS.
 - 02:31 step 6 done: `formats.rs`: site task encode/decode, puzz.link tentaisho decode/encode
   (mirrors pzprjs decodeDot/encodeDot; empty cells rejected), code `galaxies:W:H:TASK[:PROGRESS]`.
+- 02:55 step 7 done (and a first generator, step 9): `wasm/` JSON API, `web/` UI, `tools/build_web.py`
+  -> dist/galaxies.html (371 KiB). Playwright test `tools/browser/test_ui.js` (desktop + Pixel 7) passes.
+  Fixed an engine bug found by the UI test: cells fixed by geometry never triggered the wall rule.

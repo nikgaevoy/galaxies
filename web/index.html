@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Galaxies</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+	<h1>Galaxies</h1>
+	<span id="info"></span>
+	<button id="btn-lang" title="Language">EN</button>
+</header>
+
+<div class="bar">
+	<button id="btn-new" data-t="new"></button>
+	<button id="btn-undo" data-t-title="undo">↶</button>
+	<button id="btn-redo" data-t-title="redo">↷</button>
+	<button id="btn-mode" data-t-title="mode_title"></button>
+	<span class="grow"></span>
+	<button id="btn-more" data-t="more"></button>
+</div>
+
+<div id="board-wrap"><svg id="board" xmlns="http://www.w3.org/2000/svg"></svg></div>
+
+<div class="bar">
+	<button id="btn-hint" class="primary" data-t="hint"></button>
+	<button id="btn-tail" data-t="tail"></button>
+	<button id="btn-contra" data-t="contra"></button>
+</div>
+
+<div id="panel"></div>
+
+<dialog id="dlg-new">
+	<div class="tabs">
+		<button data-tab="gen" data-t="tab_gen"></button>
+		<button data-tab="import" data-t="tab_import"></button>
+		<button data-tab="bookmarklet" data-t="tab_bookmarklet"></button>
+		<span class="grow" style="flex:1"></span>
+		<button data-close>✕</button>
+	</div>
+	<section data-pane="gen">
+		<div>
+			<label><span data-t="size"></span>
+				<select id="gen-size">
+					<option value="5x5">5×5</option>
+					<option value="7x7" selected>7×7</option>
+					<option value="10x10">10×10</option>
+					<option value="15x15">15×15</option>
+					<option value="20x20">20×20</option>
+					<option value="custom" data-t="custom"></option>
+				</select>
+			</label>
+			<span id="gen-custom" hidden>
+				<input type="number" id="gen-w" min="2" max="30" value="12"> ×
+				<input type="number" id="gen-h" min="2" max="30" value="12">
+			</span>
+		</div>
+		<div>
+			<label><span data-t="difficulty"></span>
+				<select id="gen-level">
+					<option value="local" data-t="level_local"></option>
+					<option value="connectivity" data-t="level_connectivity" selected></option>
+					<option value="trial" data-t="level_trial"></option>
+				</select>
+			</label>
+		</div>
+		<p><button id="gen-go" class="primary" data-t="generate"></button></p>
+	</section>
+	<section data-pane="import" hidden>
+		<p class="muted" data-t="import_help"></p>
+		<textarea id="import-text" spellcheck="false"></textarea>
+		<p><button id="import-go" class="primary" data-t="load"></button> <span id="import-error" class="error"></span></p>
+	</section>
+	<section data-pane="bookmarklet" hidden>
+		<p data-t="bm_help1"></p>
+		<textarea id="bm-code" readonly spellcheck="false"></textarea>
+		<p><button id="bm-copy" data-t="copy"></button></p>
+		<p class="muted" data-t="bm_help2"></p>
+	</section>
+</dialog>
+
+<dialog id="dlg-more">
+	<div class="tabs"><h2 data-t="more" style="flex:1"></h2><button data-close>✕</button></div>
+	<p><button id="more-solution" data-t="show_solution"></button></p>
+	<p><button id="more-reset" data-t="reset"></button></p>
+	<p><button id="more-link" data-t="copy_link"></button> <button id="more-code" data-t="copy_code"></button></p>
+	<p class="muted" id="more-info"></p>
+</dialog>
+
+<div id="toast"></div>
+<script>
+const WASM_BASE64 = "/*WASM*/";
+const BOOKMARKLET = /*BOOKMARKLET*/"";
+/*APP*/
+</script>
+</body>
+</html>

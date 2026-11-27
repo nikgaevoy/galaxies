@@ -227,6 +227,14 @@ impl<'p> Engine<'p> {
 				}
 			}
 		}
+		// Cells with a single geometric candidate are fixed without any removal.
+		for c in 0..n {
+			if engine.contradiction.is_none()
+				&& let Some(k) = engine.fixed(c)
+			{
+				let _ = engine.on_fixed(c, k);
+			}
+		}
 		// A no-wall mark rules out the galaxies one of its cells cannot be in at all.
 		for i in 0..engine.marks.len() {
 			let m = engine.marks[i];
@@ -811,6 +819,16 @@ mod tests {
 		assert!(e.contradiction().is_some());
 		let ids = e.explain(&e.contradiction_premises());
 		assert_eq!(e.marks_used(&ids), [0]);
+	}
+
+	#[test]
+	fn wall_between_cells_fixed_by_geometry() {
+		let p = Puzzle::from_site_task("cdcntdwd", 5, 5).unwrap();
+		// Cells (2,0) and (3,0) are both in galaxy 5 in the only solution.
+		let edge = p.edge_between(p.cell(2, 0), p.cell(3, 0)).unwrap();
+		let e = Engine::new(&p, &[Mark { edge, kind: MarkKind::Wall }], Level::Local);
+		assert!(e.contradiction().is_some());
+		assert_eq!(e.marks_used(&e.explain(&e.contradiction_premises())), [0]);
 	}
 
 	#[test]

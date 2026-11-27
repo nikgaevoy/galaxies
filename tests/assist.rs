@@ -105,3 +105,30 @@ fn contradictions_in_corpus() {
 	}
 	println!("contradictions by difficulty: {by_level:?}");
 }
+
+#[test]
+fn single_wrong_marks_are_their_own_contradiction() {
+	use galaxies::{
+		assist::{ContradictionOutcome, contradiction},
+		engine::MarkKind,
+	};
+	let path = format!("{}/corpus.txt", env!("CARGO_MANIFEST_DIR"));
+	let text = std::fs::read_to_string(&path).unwrap();
+	let mut by_level = [0usize; 5];
+	for line in text.lines().step_by(2) {
+		let [label, w, h, task, _] = line.split_whitespace().collect::<Vec<_>>()[..] else { continue };
+		let p = Puzzle::from_site_task(task, w.parse().unwrap(), h.parse().unwrap()).unwrap();
+		let s = search::solve(&p, &[], 1).solutions.remove(0);
+		for e in (0..p.num_edges()).step_by(7) {
+			let kind = if s.is_wall(&p, e) { MarkKind::NoWall } else { MarkKind::Wall };
+			match contradiction(&p, &s, &[Mark { edge: e, kind }]) {
+				ContradictionOutcome::Contradiction { marks, difficulty, .. } => {
+					assert_eq!(marks, [e], "{label} {task} edge {e}");
+					by_level[difficulty as usize] += 1;
+				}
+				ContradictionOutcome::Consistent => panic!("{label} {task} edge {e}: missed"),
+			}
+		}
+	}
+	println!("single wrong marks by difficulty: {by_level:?}");
+}

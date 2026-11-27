@@ -1,7 +1,7 @@
 //! A pure-Rust solver: propagation with all rules plus depth-first search.
 
 use crate::{
-	engine::{Engine, Fact, Galaxy, Level, Mark},
+	engine::{Engine, Fact, Galaxy, Level, Mark, MarkKind},
 	puzzle::{Puzzle, Solution},
 };
 
@@ -30,8 +30,15 @@ pub fn search(engine: &mut Engine, limit: usize, found: &mut Found) {
 	let p = engine.puzzle();
 	// Branch on a cell with the fewest candidates.
 	let Some(cell) = (0..p.num_cells()).filter(|&c| engine.count(c) > 1).min_by_key(|&c| engine.count(c)) else {
-		let owner = (0..p.num_cells()).map(|c| engine.fixed(c).unwrap()).collect();
-		found.solutions.push(Solution { owner });
+		let owner: Vec<Galaxy> = (0..p.num_cells()).map(|c| engine.fixed(c).unwrap()).collect();
+		let agrees = engine.marks().iter().all(|m| {
+			let (a, b) = p.edge_cells(m.edge);
+			(owner[a] != owner[b]) == (m.kind == MarkKind::Wall)
+		});
+		debug_assert!(agrees, "propagation missed a mark");
+		if agrees {
+			found.solutions.push(Solution { owner });
+		}
 		return;
 	};
 	let k: Galaxy = engine.candidates(cell).next().unwrap();
