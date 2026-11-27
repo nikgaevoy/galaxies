@@ -30,7 +30,7 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
 
 ## Steps (update the status as you go)
 
-1. [ ] Split features: `sat` (pindakaas) optional; core builds for wasm32.
+1. [x] Split features: `sat` (pindakaas) optional; core builds for wasm32.
 2. [ ] Propagation engine with reasons (domains per cell; rules: centers, symmetry, mirror of fixed
        cells, reachability, articulation points, player's walls / X). Shared by preprocessing,
        solver, hints and errors. Tests against the corpus.
@@ -46,3 +46,4 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
 10. [ ] Polish: mobile layout, screenshots checked, README with usage; send to Telegram.
 
 ## Log
+- 02:20 step 1 done: feature `sat` optional, `wasm/` crate builds for wasm32.

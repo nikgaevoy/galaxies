@@ -2,7 +2,10 @@
 //! theory.
 
 pub mod domains;
+#[cfg(feature = "sat")]
 pub mod encoding;
 pub mod puzzle;
+#[cfg(feature = "sat")]
 pub mod solve;
+#[cfg(feature = "sat")]
 pub mod theory;

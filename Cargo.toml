@@ -5,4 +5,23 @@ edition = "2024"
 
 [dependencies]
 md5 = "0.8.1"
-pindakaas = { version = "0.6.1", features = ["external-propagation"] }
+pindakaas = { version = "0.6.1", features = ["external-propagation"], optional = true }
+
+[features]
+default = ["sat"]
+# The CaDiCaL-based solver (native only).
+sat = ["dep:pindakaas"]
+
+[[bin]]
+name = "galaxies"
+required-features = ["sat"]
+
+[[test]]
+name = "site"
+required-features = ["sat"]
+
+[workspace]
+members = ["wasm"]
+
+[profile.release]
+opt-level = 3
