@@ -1,6 +1,7 @@
 //! A solver for the Galaxies (Tentai Show) puzzle: SAT with a connectivity
 //! theory.
 
+pub mod assist;
 pub mod domains;
 pub mod engine;
 #[cfg(feature = "sat")]

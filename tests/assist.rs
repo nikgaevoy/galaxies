@@ -1,0 +1,107 @@
+//! Playing corpus puzzles with hints only: every hint must be right, and
+//! hints must finish the puzzle.
+
+use std::time::Instant;
+
+use galaxies::{
+	assist::{Difficulty, HintOutcome, hint},
+	engine::Mark,
+	puzzle::Puzzle,
+	search,
+};
+
+#[test]
+fn play_small_corpus_with_hints() {
+	play(10);
+}
+
+#[test]
+#[ignore = "slow: plays every puzzle up to 15x15"]
+fn play_corpus_with_hints() {
+	play(15);
+}
+
+fn play(max_size: usize) {
+	let path = format!("{}/corpus.txt", env!("CARGO_MANIFEST_DIR"));
+	let text = std::fs::read_to_string(&path).unwrap();
+	let mut counts = [0usize; 5];
+	let mut slowest = (0.0f64, String::new());
+	for line in text.lines() {
+		let [label, w, h, task, _] = line.split_whitespace().collect::<Vec<_>>()[..] else { continue };
+		let (w, h): (usize, usize) = (w.parse().unwrap(), h.parse().unwrap());
+		if w > max_size {
+			continue;
+		}
+		let p = Puzzle::from_site_task(task, w, h).unwrap();
+		let s = search::solve(&p, &[], 1).solutions.remove(0);
+		let mut marks: Vec<Mark> = Vec::new();
+		loop {
+			let start = Instant::now();
+			let outcome = hint(&p, &s, &marks);
+			let t = start.elapsed().as_secs_f64() * 1e3;
+			if t > slowest.0 {
+				slowest = (t, format!("{label} {task} after {} marks", marks.len()));
+			}
+			match outcome {
+				HintOutcome::Hint(hnt) => {
+					assert_eq!(hnt.kind == galaxies::engine::MarkKind::Wall, s.is_wall(&p, hnt.edge), "{label} {task}: wrong hint");
+					counts[hnt.difficulty as usize] += 1;
+					marks.push(Mark { edge: hnt.edge, kind: hnt.kind });
+				}
+				HintOutcome::Done => break,
+				HintOutcome::Errors => panic!("{label} {task}: errors reported for right marks"),
+			}
+		}
+	}
+	println!(
+		"hints by difficulty: local {}, connectivity {}, trial {}, search {}; slowest hint {:.1} ms ({})",
+		counts[Difficulty::Local as usize],
+		counts[Difficulty::Connectivity as usize],
+		counts[Difficulty::Trial as usize],
+		counts[Difficulty::Search as usize],
+		slowest.0,
+		slowest.1
+	);
+}
+
+#[test]
+fn contradictions_in_corpus() {
+	use galaxies::{
+		assist::{ContradictionOutcome, contradiction, is_wrong},
+		engine::MarkKind,
+	};
+	let path = format!("{}/corpus.txt", env!("CARGO_MANIFEST_DIR"));
+	let text = std::fs::read_to_string(&path).unwrap();
+	let mut seed = 12345u64;
+	let mut rand = move |n: usize| {
+		seed ^= seed << 13;
+		seed ^= seed >> 7;
+		seed ^= seed << 17;
+		(seed % n as u64) as usize
+	};
+	let mut by_level = [0usize; 5];
+	for line in text.lines().step_by(3) {
+		let [label, w, h, task, _] = line.split_whitespace().collect::<Vec<_>>()[..] else { continue };
+		let p = Puzzle::from_site_task(task, w.parse().unwrap(), h.parse().unwrap()).unwrap();
+		let s = search::solve(&p, &[], 1).solutions.remove(0);
+		// A third of the edges marked right, then one wrong mark.
+		let mut marks: Vec<Mark> = (0..p.num_edges())
+			.filter(|_| rand(3) == 0)
+			.map(|e| Mark { edge: e, kind: if s.is_wall(&p, e) { MarkKind::Wall } else { MarkKind::NoWall } })
+			.collect();
+		let e = rand(p.num_edges());
+		marks.retain(|m| m.edge != e);
+		let kind = if s.is_wall(&p, e) { MarkKind::NoWall } else { MarkKind::Wall };
+		marks.push(Mark { edge: e, kind });
+		match contradiction(&p, &s, &marks) {
+			ContradictionOutcome::Consistent => panic!("{label} {task}: missed a wrong mark"),
+			ContradictionOutcome::Contradiction { marks: edges, difficulty, .. } => {
+				by_level[difficulty as usize] += 1;
+				let set: Vec<Mark> = marks.iter().copied().filter(|m| edges.contains(&m.edge)).collect();
+				assert!(set.iter().any(|m| is_wrong(&p, &s, m)), "{label} {task}: no wrong mark in the set");
+				assert!(search::solve(&p, &set, 1).solutions.is_empty(), "{label} {task}: the set is satisfiable");
+			}
+		}
+	}
+	println!("contradictions by difficulty: {by_level:?}");
+}

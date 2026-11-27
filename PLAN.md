@@ -35,9 +35,9 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
        cells, reachability, articulation points, player's walls / X). Shared by preprocessing,
        solver, hints and errors. Tests against the corpus.
 3. [x] Pure-Rust solver: propagation + DFS; count solutions up to 2. Cross-check with CaDiCaL.
-4. [ ] Hint engine: from a player state (walls/X), find the easiest derivable unmarked wall/X with
+4. [x] Hint engine: from a player state (walls/X), find the easiest derivable unmarked wall/X with
        level (local rules < connectivity < trial) and an explanation (premises, text RU/EN).
-5. [ ] Error analysis: tail (first wrong move in history) and minimal contradiction (deletion-based
+5. [x] Error analysis: tail (first wrong move in history) and minimal contradiction (deletion-based
        MUS over marks, deduction chain).
 6. [ ] Formats: puzz.link tentaisho import/export; bookmarklet code format.
 7. [ ] WASM API + web UI (board, input, undo/redo, buttons, highlights, RU/EN, localStorage, win).
@@ -50,3 +50,6 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
 - 02:55 steps 2-3 done: `engine.rs` (bitset domains, reasons, undo; rules incl. reachability and
   articulation points), `search.rs` (binary DFS). Corpus: local rules solve 14/83, + connectivity
   73/83; search solves all 83 uniquely with matching hashes in 0.12 s total.
+- 03:15 steps 4-5 done: `assist.rs`. Playing all 80 corpus puzzles up to 15x15 by hints only: 14200
+  hints, all right (local 12915, connectivity 1258, trial 27, search 0), slowest 23 ms native.
+  Contradictions: deletion-based minimal mark sets, checked by search. The tail is done in JS.
