@@ -47,6 +47,8 @@ async function run(browser, name, contextOptions, scale) {
 	const wallEdge = walls.indexOf(true);
 	const openEdge = walls.indexOf(false);
 
+	check(!(await page.locator("#brushbar").isVisible()), `${name}: brush bar hidden with the line tool`);
+
 	// Place a wall by clicking, then undo it.
 	await click(wallEdge);
 	check((await page.evaluate((e) => S.marks[e], wallEdge)) === 1, `${name}: click places a wall`);

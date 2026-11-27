@@ -433,7 +433,17 @@ function stepOverlay(o, cells, edges, rings) {
 	for (const [c] of s.paints) cells += cellOutline(c, css("--used-mark"));
 	if (s.galaxy !== null && s.galaxy !== undefined) {
 		const [x, y] = centerXY(s.galaxy);
-		rings += `<circle class="ring" cx="${x}" cy="${y}" r="${CS * 0.32}"/>`;
+		rings += `<circle class="ring" cx="${x}" cy="${y}" r="${CS * 0.34}"/>`;
+		rings += `<circle cx="${x}" cy="${y}" r="${CS * 0.26}" style="fill:none;stroke:${galaxyColor(s.galaxy)};stroke-width:4"/>`;
+	}
+	// The galaxies of the facts this step follows from, in their colors.
+	const ringed = new Set([s.galaxy]);
+	for (const j of s.premise_steps) {
+		const k = list[j] && list[j].galaxy;
+		if (k === null || k === undefined || ringed.has(k)) continue;
+		ringed.add(k);
+		const [x, y] = centerXY(k);
+		rings += `<circle cx="${x}" cy="${y}" r="${CS * 0.27}" style="fill:none;stroke:${galaxyColor(k)};stroke-width:4"/>`;
 	}
 	// Number the facts this step follows from at their cells (one number per cell).
 	const numbered = new Set();
@@ -672,15 +682,20 @@ function legend() {
 	return `<p class="muted">${sw(css("--concl"))}${lab[0]} &nbsp;${sw(css("--premise"))}${lab[1]} &nbsp;${sw(css("--used-mark"))}${lab[2]} &nbsp;${sw(css("--accent"))}${lab[3]}</p>`;
 }
 
+/** A small square in a galaxy's color, naming the galaxy in texts. */
+function galaxySwatch(k) {
+	return k === null || k === undefined ? "" : `<span class="swatch" style="background:${galaxyColor(k)}"></span>`;
+}
+
 function stepsNav(o) {
 	const { list, step } = current(o);
-	let html = `<p>${esc(stepText(step))}</p>`;
+	let html = `<p>${galaxySwatch(step.galaxy)}${esc(stepText(step))}</p>`;
 	if (step.premise_steps.length) {
 		html += `<p class="muted">${esc(t("follows_from"))}</p><ol class="premises">`;
 		const shown = o.showAll ? step.premise_steps.length : 5;
 		step.premise_steps.slice(0, shown).forEach((j, i) => {
 			const p = list[j];
-			html += `<li>${badge(i)} ${esc(stepText(p))} <button data-act="why" data-step="${j}">${esc(t("why"))}</button></li>`;
+			html += `<li>${badge(i)} ${galaxySwatch(p.galaxy)}${esc(stepText(p))} <button data-act="why" data-step="${j}">${esc(t("why"))}</button></li>`;
 		});
 		html += "</ol>";
 		if (step.premise_steps.length > shown) {
