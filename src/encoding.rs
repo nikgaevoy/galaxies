@@ -104,8 +104,8 @@ impl Encoding {
 		for (e, &w) in walls.iter().enumerate() {
 			let (a, b) = p.edge_cells(e);
 			let w = BoolVal::Lit(w);
-			for k in 0..p.num_galaxies() {
-				let (xa, xb) = (member[k][a], member[k][b]);
+			for member_k in &member {
+				let (xa, xb) = (member_k[a], member_k[b]);
 				match (xa, xb) {
 					(BoolVal::Const(false), BoolVal::Const(false)) => {}
 					_ => {

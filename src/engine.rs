@@ -996,8 +996,6 @@ impl<'p> Engine<'p> {
 	}
 
 	/// The reasons a fact rests on, premises before conclusions, ending with
-
-	/// The reasons a fact rests on, premises before conclusions, ending with
 	/// the fact's own reasons. Geometric facts and marks have none.
 	pub fn explain(&self, facts: &[Fact]) -> Vec<ReasonId> {
 		let mut seen = vec![false; self.reasons.len()];

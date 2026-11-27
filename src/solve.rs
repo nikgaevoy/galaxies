@@ -163,7 +163,7 @@ impl<const PROPAGATE: bool> Propagator for Theory<PROPAGATE> {
 
 	fn propagate(&mut self, _slv: &mut dyn SolvingActions) -> Option<Lit> {
 		if PROPAGATE && !self.dirty.is_empty() {
-			let ks: Vec<usize> = self.dirty.drain(..).collect();
+			let ks = std::mem::take(&mut self.dirty);
 			for &k in &ks {
 				self.is_dirty[k] = false;
 			}
