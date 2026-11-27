@@ -1,1 +1,225 @@
 //! WASM API of the Galaxies helper.
+//!
+//! JavaScript writes a JSON request into memory from [`alloc`] and calls
+//! [`call`], which returns a pointer to a little-endian `u32` length followed
+//! by the JSON response. The response stays valid until the next call.
+//!
+//! The loaded puzzle and its solution are kept between calls.
+
+use std::cell::RefCell;
+
+use galaxies::{
+	assist::{self, ContradictionOutcome, Difficulty, HintOutcome, Step, StepKind},
+	engine::{Mark, MarkKind, Rule},
+	formats,
+	generate,
+	puzzle::{Puzzle, Solution},
+	search,
+};
+use serde_json::{Value, json};
+
+struct Loaded {
+	puzzle: Puzzle,
+	solution: Solution,
+}
+
+thread_local! {
+	static LOADED: RefCell<Option<Loaded>> = const { RefCell::new(None) };
+	static OUTPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Allocates `len` bytes for a request.
+#[unsafe(no_mangle)]
+pub extern "C" fn alloc(len: usize) -> *mut u8 {
+	let mut buf = Vec::<u8>::with_capacity(len);
+	let ptr = buf.as_mut_ptr();
+	std::mem::forget(buf);
+	ptr
+}
+
+/// Frees a request buffer from [`alloc`].
+///
+/// # Safety
+///
+/// `ptr` and `len` must come from one [`alloc`] call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dealloc(ptr: *mut u8, len: usize) {
+	drop(unsafe { Vec::from_raw_parts(ptr, 0, len) });
+}
+
+/// Handles a JSON request of `len` bytes at `ptr`.
+///
+/// # Safety
+///
+/// `ptr` must point to `len` initialized bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn call(ptr: *const u8, len: usize) -> *const u8 {
+	let request = unsafe { std::slice::from_raw_parts(ptr, len) };
+	let response = match serde_json::from_slice::<Value>(request) {
+		Ok(req) => handle(&req).unwrap_or_else(|e| json!({ "error": e })),
+		Err(e) => json!({ "error": format!("bad request: {e}") }),
+	};
+	OUTPUT.with_borrow_mut(|out| {
+		let body = response.to_string().into_bytes();
+		out.clear();
+		out.extend((body.len() as u32).to_le_bytes());
+		out.extend(body);
+		out.as_ptr()
+	})
+}
+
+fn handle(req: &Value) -> Result<Value, String> {
+	match req["cmd"].as_str().unwrap_or("") {
+		"load" => load(req["input"].as_str().ok_or("no input")?),
+		"hint" => with_loaded(|l| Ok(hint(l, &marks(req)?))),
+		"contradiction" => with_loaded(|l| Ok(contradiction(l, &marks(req)?))),
+		"generate" => {
+			let w = req["width"].as_u64().unwrap_or(7) as usize;
+			let h = req["height"].as_u64().unwrap_or(w as u64) as usize;
+			let level = difficulty_from(req["difficulty"].as_str().unwrap_or("local"));
+			let seed = req["seed"].as_u64().unwrap_or(1);
+			if !(2..=30).contains(&w) || !(2..=30).contains(&h) {
+				return Err("size must be from 2 to 30".into());
+			}
+			let p = generate::generate(w, h, level, seed);
+			load(&formats::to_code(&p, &[]))
+		}
+		other => Err(format!("unknown command {other:?}")),
+	}
+}
+
+fn with_loaded(f: impl FnOnce(&Loaded) -> Result<Value, String>) -> Result<Value, String> {
+	LOADED.with_borrow(|l| f(l.as_ref().ok_or("no puzzle loaded")?))
+}
+
+fn marks(req: &Value) -> Result<Vec<Mark>, String> {
+	let list = req["marks"].as_array().ok_or("no marks")?;
+	list.iter()
+		.map(|m| {
+			let edge = m[0].as_u64().ok_or("bad mark")? as usize;
+			let kind = match m[1].as_u64() {
+				Some(1) => MarkKind::Wall,
+				Some(2) => MarkKind::NoWall,
+				_ => return Err("bad mark kind".to_string()),
+			};
+			Ok(Mark { edge, kind })
+		})
+		.collect()
+}
+
+fn load(input: &str) -> Result<Value, String> {
+	let parsed = formats::parse(input)?;
+	let p = parsed.puzzle;
+	let found = search::solve(&p, &[], 2);
+	let Some(solution) = found.solutions.first().cloned() else {
+		return Err("the puzzle has no solution".into());
+	};
+	let unique = found.solutions.len() == 1;
+	let response = json!({
+		"width": p.width,
+		"height": p.height,
+		"centers": p.centers,
+		"edges": (0..p.num_edges()).map(|e| p.edge_cells(e)).collect::<Vec<_>>(),
+		"walls": (0..p.num_edges()).map(|e| solution.is_wall(&p, e)).collect::<Vec<_>>(),
+		"owner": solution.owner,
+		"unique": unique,
+		"marks": parsed.marks.iter().map(|m| (m.edge, mark_kind(m.kind))).collect::<Vec<_>>(),
+		"code": formats::to_code(&p, &[]),
+		"puzzlink": formats::to_puzzlink(&p),
+		"task": parsed.task.unwrap_or_else(|| formats::to_site_task(&p)),
+		"difficulty": difficulty_name(rate(&p, &solution)),
+	});
+	LOADED.with_borrow_mut(|l| *l = Some(Loaded { puzzle: p, solution }));
+	Ok(response)
+}
+
+/// The hardest hint needed to solve the puzzle from scratch by hints.
+fn rate(p: &Puzzle, solution: &Solution) -> Difficulty {
+	generate::rate(p, solution)
+}
+
+fn mark_kind(kind: MarkKind) -> u8 {
+	match kind {
+		MarkKind::Wall => 1,
+		MarkKind::NoWall => 2,
+	}
+}
+
+fn difficulty_name(d: Difficulty) -> &'static str {
+	match d {
+		Difficulty::Local => "local",
+		Difficulty::Connectivity => "connectivity",
+		Difficulty::Trial => "trial",
+		Difficulty::Search => "search",
+	}
+}
+
+fn difficulty_from(s: &str) -> Difficulty {
+	match s {
+		"connectivity" => Difficulty::Connectivity,
+		"trial" => Difficulty::Trial,
+		"search" => Difficulty::Search,
+		_ => Difficulty::Local,
+	}
+}
+
+fn rule_name(r: Rule) -> &'static str {
+	match r {
+		Rule::Center => "center",
+		Rule::Symmetry => "symmetry",
+		Rule::MirrorIn => "mirror_in",
+		Rule::Unreachable => "unreachable",
+		Rule::Articulation => "articulation",
+		Rule::Wall => "wall",
+		Rule::NoWall => "nowall",
+		Rule::Assumption => "assumption",
+		Rule::Trial => "trial",
+	}
+}
+
+fn step_json(s: &Step) -> Value {
+	let (kind, rule) = match s.kind {
+		StepKind::Rule(r) => ("rule", rule_name(r)),
+		StepKind::Only => ("only", ""),
+		StepKind::Edge(MarkKind::Wall) => ("edge", "wall"),
+		StepKind::Edge(MarkKind::NoWall) => ("edge", "nowall"),
+		StepKind::Contradiction => ("contradiction", ""),
+	};
+	json!({
+		"kind": kind,
+		"rule": rule,
+		"galaxy": s.galaxy,
+		"positive": s.positive,
+		"cells": s.cells,
+		"premise_cells": s.premise_cells,
+		"marks": s.marks,
+		"inner": s.inner.iter().map(step_json).collect::<Vec<_>>(),
+	})
+}
+
+fn hint(l: &Loaded, marks: &[Mark]) -> Value {
+	match assist::hint(&l.puzzle, &l.solution, marks) {
+		HintOutcome::Errors => json!({ "status": "errors" }),
+		HintOutcome::Done => json!({ "status": "done" }),
+		HintOutcome::Hint(h) => json!({
+			"status": "hint",
+			"difficulty": difficulty_name(h.difficulty),
+			"edge": h.edge,
+			"kind": mark_kind(h.kind),
+			"area": h.area,
+			"steps": h.steps.iter().map(step_json).collect::<Vec<_>>(),
+		}),
+	}
+}
+
+fn contradiction(l: &Loaded, marks: &[Mark]) -> Value {
+	match assist::contradiction(&l.puzzle, &l.solution, marks) {
+		ContradictionOutcome::Consistent => json!({ "status": "consistent" }),
+		ContradictionOutcome::Contradiction { marks, steps, difficulty } => json!({
+			"status": "contradiction",
+			"marks": marks,
+			"difficulty": difficulty_name(difficulty),
+			"steps": steps.iter().map(step_json).collect::<Vec<_>>(),
+		}),
+	}
+}

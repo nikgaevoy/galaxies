@@ -4,7 +4,8 @@ use galaxies::{puzzle::Puzzle, solve::solve};
 
 const USAGE: &str = "usage:
   galaxies solve TASK WIDTH HEIGHT [HASH]   solve a puzzle-galaxies.com task
-  galaxies bench FILE                       solve every `label width height task hash` line";
+  galaxies bench FILE                       solve every `label width height task hash` line
+  galaxies gen WIDTH HEIGHT LEVEL [SEEDS]   generate puzzles (LEVEL: local, connectivity, trial)";
 
 fn main() -> ExitCode {
 	let args: Vec<String> = std::env::args().skip(1).collect();
@@ -12,6 +13,8 @@ fn main() -> ExitCode {
 		["solve", task, w, h] => cmd_solve(task, w, h, None),
 		["solve", task, w, h, hash] => cmd_solve(task, w, h, Some(hash)),
 		["bench", file] => cmd_bench(file),
+		["gen", w, h, level] => cmd_gen(w, h, level, "1"),
+		["gen", w, h, level, seeds] => cmd_gen(w, h, level, seeds),
 		_ => Err(USAGE.to_string()),
 	};
 	match result {
@@ -116,4 +119,31 @@ fn cmd_bench(file: &str) -> Result<bool, String> {
 	}
 	println!("{} of {total} solved, unique and matching the site's hash", total - failed);
 	Ok(failed == 0)
+}
+
+fn cmd_gen(w: &str, h: &str, level: &str, seeds: &str) -> Result<bool, String> {
+	use galaxies::{assist::Difficulty, formats, generate, search};
+	let dim = |s: &str| s.parse::<usize>().map_err(|e| format!("bad number {s:?}: {e}"));
+	let target = match level {
+		"local" => Difficulty::Local,
+		"connectivity" => Difficulty::Connectivity,
+		"trial" => Difficulty::Trial,
+		_ => return Err(format!("unknown level {level:?}")),
+	};
+	let mut hits = 0;
+	let seeds = dim(seeds)?;
+	for seed in 1..=seeds as u64 {
+		let start = std::time::Instant::now();
+		let p = generate::generate(dim(w)?, dim(h)?, target, seed);
+		let t = ms(start.elapsed());
+		let unique = search::solve(&p, &[], 2).solutions.len() == 1;
+		let d = galaxies::assist::rate(&p);
+		hits += usize::from(d == target);
+		if seeds == 1 {
+			print!("{}", p.render(None));
+		}
+		println!("seed {seed}: {} galaxies, {d:?}, unique {unique}, {t:.1} ms, {}", p.num_galaxies(), formats::to_code(&p, &[]));
+	}
+	println!("{hits} of {seeds} at the requested level");
+	Ok(true)
 }

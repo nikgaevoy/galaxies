@@ -207,6 +207,22 @@ fn area(p: &Puzzle, cells: &[Cell]) -> Vec<Cell> {
 	(r0..=r1).flat_map(|r| (c0..=c1).map(move |c| p.cell(r, c))).collect()
 }
 
+/// How hard a puzzle is: the hardest level of rules needed to solve it.
+pub fn rate(p: &Puzzle) -> Difficulty {
+	let mut engine = Engine::new(p, &[], Level::Local);
+	if engine.solved() {
+		return Difficulty::Local;
+	}
+	engine.set_level(Level::Connectivity);
+	if engine.solved() {
+		return Difficulty::Connectivity;
+	}
+	if engine.contradiction().is_none() && Trials::default().run(&mut engine, |e| e.solved()) {
+		return Difficulty::Trial;
+	}
+	Difficulty::Search
+}
+
 /// Finds a contradiction in the marks: a minimal set of marks that cannot
 /// hold together, with an explanation.
 pub fn contradiction(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> ContradictionOutcome {

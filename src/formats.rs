@@ -176,7 +176,8 @@ pub fn parse(input: &str) -> Result<Parsed, String> {
 			sizes.extend([a, b]);
 		} else if let Ok(n) = t.parse::<usize>() {
 			sizes.push(n);
-		} else if t.chars().all(|c| c.is_ascii_lowercase()) && task.is_none() {
+		} else if t.chars().all(|c| c.is_ascii_lowercase()) && task.is_none_or(|old: &str| t.len() > old.len()) {
+			// The longest such token: a label like "daily" is shorter than the task.
 			task = Some(*t);
 		}
 	}
@@ -221,6 +222,8 @@ mod tests {
 
 	#[test]
 	fn parses_inputs() {
+		let monthly = parse("daily 5 5 cdcntdwd 0123abcd").unwrap();
+		assert_eq!(monthly.task.as_deref(), Some("cdcntdwd"));
 		for input in ["cdcntdwd 5 5", "5 5 cdcntdwd", "5x5 cdcntdwd", "5x5-normal 5 5 cdcntdwd fcef4564ef5a5368c4d8dd1ffeb65d74"] {
 			let parsed = parse(input).unwrap();
 			assert_eq!(parsed.puzzle.centers.len(), 8, "{input}");

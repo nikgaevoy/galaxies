@@ -5,6 +5,7 @@ pub mod assist;
 pub mod domains;
 pub mod engine;
 pub mod formats;
+pub mod generate;
 #[cfg(feature = "sat")]
 pub mod encoding;
 pub mod puzzle;
