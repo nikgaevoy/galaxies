@@ -70,12 +70,27 @@ async function run(browser, name, contextOptions, scale) {
 	await page.click("#btn-hint");
 	check((await page.locator("#g-over-edges *").count()) > 0, `${name}: hint level 2 shows the edge`);
 	await page.click("#btn-hint");
-	const nav = await page.locator("#panel .steps-nav").count();
-	check(nav === 1, `${name}: hint level 3 shows steps`);
+	check((await page.locator("#panel").innerText()).length > 20, `${name}: hint level 3 explains`);
 	await page.screenshot({ path: `${out}/${name}-hint3.png` });
 	const hint = await page.evaluate(() => S.overlay.hint);
 	await page.click("#panel [data-act='hint-apply']");
 	check((await page.evaluate((h) => S.marks[h.edge] === h.kind, hint)), `${name}: applying the hint places it`);
+	// Take hints until one follows from earlier facts, and open one of them.
+	let why = 0;
+	for (let i = 0; i < 25 && !why; i++) {
+		for (let l = 0; l < 3; l++) await page.click("#btn-hint");
+		why = await page.locator("#panel [data-act='why']").count();
+		if (!why) await page.click("#panel [data-act='hint-apply']");
+	}
+	check(why >= 1, `${name}: a hint lists the facts it follows from`);
+	await page.screenshot({ path: `${out}/${name}-hint3-tree.png` });
+	await page.click("#panel [data-act='why']");
+	check((await page.evaluate(() => S.overlay.nav.length)) === 2, `${name}: "why" opens a premise`);
+	await page.screenshot({ path: `${out}/${name}-hint3-why.png` });
+	await page.click("#panel [data-act='back']");
+	check((await page.evaluate(() => S.overlay.nav.length)) === 1, `${name}: "back" returns`);
+	// Undo the hints taken in the loop.
+	while (await page.evaluate(() => S.pos > 2)) await page.click("#btn-undo");
 
 	// A wrong mark, then more marks: the tail starts at the wrong one.
 	const wrongEdge = walls.findIndex((w, e) => !w && e !== openEdge && e !== hint.edge);
@@ -91,7 +106,6 @@ async function run(browser, name, contextOptions, scale) {
 	await page.waitForFunction(() => S.overlay && S.overlay.type === "contra", null, { timeout: 10000 });
 	const contra = await page.evaluate(() => S.overlay.marks);
 	check(contra.length >= 1 && contra.includes(await page.evaluate(() => 0) + wrongEdge), `${name}: contradiction includes the wrong mark (${contra})`);
-	await page.click("#panel [data-act='last']");
 	await page.screenshot({ path: `${out}/${name}-contra.png` });
 
 	// Hint with errors says so.

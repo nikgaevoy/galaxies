@@ -61,6 +61,9 @@ pub enum Rule {
 	Wall,
 	/// The cell has no wall to a cell that is not in the galaxy.
 	NoWall,
+	/// The cells form a region closed by wall marks with this galaxy's
+	/// center as its only center.
+	Region,
 	/// An assumption (search decision or trial).
 	Assumption,
 	/// Assuming the opposite leads to a contradiction.
@@ -71,7 +74,7 @@ impl Rule {
 	/// Rough difficulty of the rule for a human, used to rank explanations.
 	pub fn weight(self) -> u32 {
 		match self {
-			Rule::Center | Rule::Symmetry | Rule::MirrorIn | Rule::Wall | Rule::NoWall => 1,
+			Rule::Center | Rule::Symmetry | Rule::MirrorIn | Rule::Wall | Rule::NoWall | Rule::Region => 1,
 			Rule::Unreachable | Rule::Articulation => 3,
 			Rule::Assumption => 0,
 			Rule::Trial => 10,
@@ -227,6 +230,7 @@ impl<'p> Engine<'p> {
 				}
 			}
 		}
+		engine.closed_regions();
 		// Cells with a single geometric candidate are fixed without any removal.
 		for c in 0..n {
 			if engine.contradiction.is_none()
@@ -258,6 +262,80 @@ impl<'p> Engine<'p> {
 		}
 		engine.propagate();
 		engine
+	}
+
+	/// Regions closed by wall marks with a single center belong to its galaxy:
+	/// a galaxy is connected, so it cannot cross a wall of the region.
+	fn closed_regions(&mut self) {
+		let p = self.p;
+		let n = p.num_cells();
+		let mut parent: Vec<usize> = (0..n).collect();
+		fn find(parent: &mut [usize], x: usize) -> usize {
+			let mut r = x;
+			while parent[r] != r {
+				r = parent[r];
+			}
+			let mut x = x;
+			while parent[x] != r {
+				let next = parent[x];
+				parent[x] = r;
+				x = next;
+			}
+			r
+		}
+		let mut wall = vec![None; p.num_edges()];
+		for (i, m) in self.marks.iter().enumerate() {
+			if m.kind == MarkKind::Wall && m.edge < p.num_edges() {
+				wall[m.edge] = Some(i);
+			}
+		}
+		if wall.iter().all(Option::is_none) {
+			return;
+		}
+		for (e, w) in wall.iter().enumerate() {
+			if w.is_none() {
+				let (a, b) = p.edge_cells(e);
+				let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+				parent[ra] = rb;
+			}
+		}
+		let roots: Vec<usize> = (0..n).map(|c| find(&mut parent, c)).collect();
+		// For each region: its single center, or NONE if none or several.
+		let mut center = vec![NONE as usize; n];
+		let mut count = vec![0u32; n];
+		for k in 0..self.galaxies {
+			let cells = &self.center_cells[k];
+			let r = roots[cells[0]];
+			if cells.iter().all(|&c| roots[c] == r) {
+				count[r] += 1;
+				center[r] = k;
+			}
+		}
+		for r in 0..n {
+			if roots[r] != r || count[r] != 1 {
+				continue;
+			}
+			let k = center[r];
+			let cells: Vec<Cell> = (0..n).filter(|&c| roots[c] == r).collect();
+			if cells.len() == n || cells.iter().all(|&c| self.count[c] == 1) {
+				continue;
+			}
+			let mut premises: Vec<Fact> = Vec::new();
+			for (e, w) in wall.iter().enumerate() {
+				if let Some(i) = w {
+					let (a, b) = p.edge_cells(e);
+					if (roots[a] == r) != (roots[b] == r) {
+						premises.push(Fact::Mark(*i));
+					}
+				}
+			}
+			let id = self.add_reason(Rule::Region, k, true, cells.clone(), premises);
+			for c in cells {
+				if self.force_in(c, k, id).is_err() {
+					return;
+				}
+			}
+		}
 	}
 
 	pub fn puzzle(&self) -> &'p Puzzle {

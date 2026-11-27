@@ -296,3 +296,23 @@ dialog input[type="number"] {
 #toast.show {
 	opacity: 0.95;
 }
+
+#panel ol.premises {
+	list-style: none;
+	padding: 0;
+	margin: 4px 0;
+}
+
+#panel ol.premises li {
+	margin: 4px 0;
+}
+
+#panel ol.premises button {
+	min-height: 30px;
+	padding: 3px 9px;
+}
+
+#panel .badge {
+	color: var(--accent);
+	font-weight: bold;
+}

@@ -172,6 +172,7 @@ fn rule_name(r: Rule) -> &'static str {
 		Rule::Articulation => "articulation",
 		Rule::Wall => "wall",
 		Rule::NoWall => "nowall",
+		Rule::Region => "region",
 		Rule::Assumption => "assumption",
 		Rule::Trial => "trial",
 	}
@@ -194,6 +195,7 @@ fn step_json(s: &Step) -> Value {
 		"premise_cells": s.premise_cells,
 		"marks": s.marks,
 		"inner": s.inner.iter().map(step_json).collect::<Vec<_>>(),
+		"premise_steps": s.premise_steps,
 	})
 }
 

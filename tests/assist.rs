@@ -132,3 +132,59 @@ fn single_wrong_marks_are_their_own_contradiction() {
 	}
 	println!("single wrong marks by difficulty: {by_level:?}");
 }
+
+#[test]
+#[ignore = "statistics of explanation lengths"]
+fn explanation_lengths() {
+	let path = format!("{}/corpus.txt", env!("CARGO_MANIFEST_DIR"));
+	let text = std::fs::read_to_string(&path).unwrap();
+	let mut lengths: Vec<(usize, String)> = Vec::new();
+	for line in text.lines() {
+		let [label, w, h, task, _] = line.split_whitespace().collect::<Vec<_>>()[..] else { continue };
+		let (w, h): (usize, usize) = (w.parse().unwrap(), h.parse().unwrap());
+		if w > 15 {
+			continue;
+		}
+		let p = Puzzle::from_site_task(task, w, h).unwrap();
+		let s = search::solve(&p, &[], 1).solutions.remove(0);
+		let mut marks: Vec<Mark> = Vec::new();
+		while let HintOutcome::Hint(hnt) = hint(&p, &s, &marks) {
+			let inner: usize = hnt.steps.iter().map(|st| st.inner.len()).sum();
+			lengths.push((hnt.steps.len() + inner, format!("{label} {task} {:?}", hnt.difficulty)));
+			marks.push(Mark { edge: hnt.edge, kind: hnt.kind });
+		}
+	}
+	lengths.sort();
+	let n = lengths.len();
+	println!(
+		"{n} hints; steps: median {}, p90 {}, p99 {}, max {} ({})",
+		lengths[n / 2].0,
+		lengths[n * 9 / 10].0,
+		lengths[n * 99 / 100].0,
+		lengths[n - 1].0,
+		lengths[n - 1].1
+	);
+}
+
+#[test]
+#[ignore = "prints a long explanation"]
+fn show_long_explanation() {
+	let p = Puzzle::from_site_task("dizaunmhezzileygwmnzvdhezh", 10, 10).unwrap();
+	let s = search::solve(&p, &[], 1).solutions.remove(0);
+	let mut marks: Vec<Mark> = Vec::new();
+	while let HintOutcome::Hint(hnt) = hint(&p, &s, &marks) {
+		if hnt.steps.len() > 30 {
+			println!("after {} marks, {} steps, {:?}", marks.len(), hnt.steps.len(), hnt.difficulty);
+			let mut counts = std::collections::BTreeMap::new();
+			for st in &hnt.steps {
+				*counts.entry(format!("{:?}", st.kind)).or_insert(0) += 1;
+			}
+			println!("{counts:?}");
+			for st in hnt.steps.iter().rev().take(12) {
+				println!("  {:?} g{:?} {} cells {:?} premises {:?}", st.kind, st.galaxy, st.positive, st.cells, st.premise_cells);
+			}
+			break;
+		}
+		marks.push(Mark { edge: hnt.edge, kind: hnt.kind });
+	}
+}

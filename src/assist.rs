@@ -5,7 +5,7 @@
 //! connectivity, then trials (assume a cell is in a galaxy, derive a
 //! contradiction). Explanations are chains of [`Step`]s.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
 	engine::{Cell, Engine, Fact, Galaxy, Level, Mark, MarkKind, ReasonId, Rule},
@@ -51,6 +51,8 @@ pub struct Step {
 	pub marks: Vec<usize>,
 	/// For a trial: the chain that follows from the assumption.
 	pub inner: Vec<Step>,
+	/// Indices of the earlier steps that establish the facts this step uses.
+	pub premise_steps: Vec<usize>,
 }
 
 /// A hint: an unmarked edge whose state follows from the marks.
@@ -167,18 +169,9 @@ fn best_edge(engine: &Engine, open: &[usize], trials: &Trials, difficulty: Diffi
 		if chain.over() || best.as_ref().is_some_and(|(c, _, _)| *c <= cost) {
 			continue;
 		}
-		let mut steps = chain.steps;
 		let (a, b) = p.edge_cells(e);
-		steps.push(Step {
-			kind: StepKind::Edge(kind),
-			galaxy: None,
-			positive: kind == MarkKind::NoWall,
-			cells: vec![a, b],
-			premise_cells: Vec::new(),
-			marks: Vec::new(),
-			inner: Vec::new(),
-		});
-		best = Some((cost, e, steps));
+		chain.terminal(StepKind::Edge(kind), kind == MarkKind::NoWall, vec![a, b], &premises);
+		best = Some((cost, e, chain.steps));
 	}
 	let (_, e, steps) = best?;
 	let (a, b) = p.edge_cells(e);
@@ -277,22 +270,14 @@ fn explain_refutation(p: &Puzzle, marks: &[Mark], difficulty: Difficulty) -> Opt
 	}
 	let cell = engine.contradiction()?;
 	let mut chain = Chain::new(&engine, &trials, None);
-	for f in engine.contradiction_premises() {
+	let premises = engine.contradiction_premises();
+	for &f in &premises {
 		chain.fact(f);
 	}
-	let mut steps = chain.steps;
-	steps.push(Step {
-		kind: StepKind::Contradiction,
-		galaxy: None,
-		positive: false,
-		cells: vec![cell],
-		premise_cells: Vec::new(),
-		marks: Vec::new(),
-		inner: Vec::new(),
-	});
+	chain.terminal(StepKind::Contradiction, false, vec![cell], &premises);
 	let mut used: Vec<usize> = chain.marks.into_iter().collect();
 	used.sort_unstable();
-	Some((steps, used))
+	Some((chain.steps, used))
 }
 
 /// Trials applied to an engine, with the chains they were refuted by.
@@ -336,22 +321,15 @@ impl Trials {
 					}
 					// The assumption failed: collect the chain and its outer premises.
 					let mut chain = Chain::new(engine, self, Some(reasons_before));
-					for f in engine.contradiction_premises() {
+					let contradiction = engine.contradiction_premises();
+					for &f in &contradiction {
 						chain.fact(f);
 					}
+					let cell = engine.contradiction().unwrap();
+					chain.terminal(StepKind::Contradiction, false, vec![cell], &contradiction);
 					let premises: Vec<Fact> = chain.outer.clone();
 					let marks: Vec<usize> = chain.marks.iter().copied().collect();
-					let mut steps = chain.steps;
-					let cell = engine.contradiction().unwrap();
-					steps.push(Step {
-						kind: StepKind::Contradiction,
-						galaxy: None,
-						positive: false,
-						cells: vec![cell],
-						premise_cells: Vec::new(),
-						marks: Vec::new(),
-						inner: Vec::new(),
-					});
+					let steps = chain.steps;
 					engine.undo(cp);
 					let id = engine.num_reasons() as ReasonId;
 					self.inner.push((id, steps, marks));
@@ -378,6 +356,8 @@ struct Chain<'a, 'p> {
 	seen: HashSet<ReasonId>,
 	only_seen: HashSet<(Cell, Galaxy)>,
 	steps: Vec<Step>,
+	/// The step establishing each fact.
+	step_of: HashMap<Fact, usize>,
 	outer: Vec<Fact>,
 	marks: HashSet<usize>,
 	cost: u32,
@@ -394,6 +374,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 			seen: HashSet::new(),
 			only_seen: HashSet::new(),
 			steps: Vec::new(),
+			step_of: HashMap::new(),
 			outer: Vec::new(),
 			marks: HashSet::new(),
 			cost: 0,
@@ -403,6 +384,34 @@ impl<'a, 'p> Chain<'a, 'p> {
 
 	fn over(&self) -> bool {
 		self.cost > self.limit
+	}
+
+	/// Steps establishing `facts`, without repeats.
+	fn premise_steps(&self, facts: &[Fact]) -> Vec<usize> {
+		let mut out: Vec<usize> = Vec::new();
+		for f in facts {
+			if let Some(&i) = self.step_of.get(f)
+				&& !out.contains(&i)
+			{
+				out.push(i);
+			}
+		}
+		out
+	}
+
+	/// Adds a final step (an edge or a contradiction) using `premises`.
+	fn terminal(&mut self, kind: StepKind, positive: bool, cells: Vec<Cell>, premises: &[Fact]) {
+		let premise_steps = self.premise_steps(premises);
+		self.steps.push(Step {
+			kind,
+			galaxy: None,
+			positive,
+			cells,
+			premise_cells: Vec::new(),
+			marks: Vec::new(),
+			inner: Vec::new(),
+			premise_steps,
+		});
 	}
 
 	fn is_outer(&self, id: ReasonId) -> bool {
@@ -457,6 +466,9 @@ impl<'a, 'p> Chain<'a, 'p> {
 				}
 				self.only_seen.insert((c, k));
 				self.cost += 1;
+				let outs: Vec<Fact> = self.engine.raw_candidates(c).filter(|&j| j != k).map(|j| Fact::Out(c, j)).collect();
+				let premise_steps = self.premise_steps(&outs);
+				self.step_of.insert(f, self.steps.len());
 				self.steps.push(Step {
 					kind: StepKind::Only,
 					galaxy: Some(k),
@@ -465,6 +477,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 					premise_cells: Vec::new(),
 					marks: Vec::new(),
 					inner: Vec::new(),
+					premise_steps,
 				});
 			}
 		}
@@ -475,6 +488,10 @@ impl<'a, 'p> Chain<'a, 'p> {
 			return;
 		}
 		let r = self.engine.reason(id).clone();
+		if r.rule == Rule::Center {
+			// Visible on the board: not worth a step.
+			return;
+		}
 		for &f in &r.premises {
 			self.fact(f);
 		}
@@ -496,6 +513,18 @@ impl<'a, 'p> Chain<'a, 'p> {
 			}
 		}
 		self.cost += r.rule.weight();
+		let premise_steps = self.premise_steps(&r.premises);
+		let index = self.steps.len();
+		for &c in &r.cells {
+			let f = if r.positive { Fact::In(c, r.galaxy) } else { Fact::Out(c, r.galaxy) };
+			self.step_of.insert(f, index);
+			if r.positive {
+				// A positive deduction also rules the other galaxies out.
+				for j in self.engine.raw_candidates(c).filter(|&j| j != r.galaxy) {
+					self.step_of.entry(Fact::Out(c, j)).or_insert(index);
+				}
+			}
+		}
 		self.steps.push(Step {
 			kind: StepKind::Rule(r.rule),
 			galaxy: Some(r.galaxy),
@@ -504,6 +533,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 			premise_cells,
 			marks,
 			inner,
+			premise_steps,
 		});
 	}
 }

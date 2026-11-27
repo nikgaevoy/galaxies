@@ -317,12 +317,12 @@ function renderOverlay() {
 		if (o.level >= 2) {
 			edges += h.kind === 1 ? edgeMark(h.edge, css("--hint-edge"), true) : crossMark(h.edge, css("--hint-edge"));
 		}
-		if (o.level >= 3 && o.flat.length) ({ cells, edges, rings } = stepOverlay(o.flat[o.stepIdx].step, cells, edges, rings));
+		if (o.level >= 3 && o.nav.length) ({ cells, edges, rings } = stepOverlay(o, cells, edges, rings));
 	} else if (o && o.type === "tail") {
 		for (const e of o.edges) edges += edgeMark(e, css("--tail"), false, 9);
 	} else if (o && o.type === "contra") {
 		for (const e of o.marks) edges += edgeMark(e, css("--contra"), false, 9);
-		if (o.flat.length) ({ cells, edges, rings } = stepOverlay(o.flat[o.stepIdx].step, cells, edges, rings));
+		if (o.nav.length) ({ cells, edges, rings } = stepOverlay(o, cells, edges, rings));
 	} else if (o && o.type === "solution") {
 		S.p.walls.forEach((w, e) => w && S.marks[e] !== 1 && (edges += edgeMark(e, css("--accent"), true, 4)));
 	}
@@ -331,7 +331,19 @@ function renderOverlay() {
 	$("g-rings").innerHTML = rings;
 }
 
-function stepOverlay(s, cells, edges, rings) {
+function current(o) {
+	const top = o.nav[o.nav.length - 1];
+	return { list: top.list, step: top.list[top.idx] };
+}
+
+const BADGES = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"];
+
+function badge(i) {
+	return BADGES[i] || `(${i + 1})`;
+}
+
+function stepOverlay(o, cells, edges, rings) {
+	const { list, step: s } = current(o);
 	for (const c of s.premise_cells) cells += cellRect(c, css("--premise"));
 	for (const c of s.cells) cells += cellRect(c, s.kind === "contradiction" ? "rgba(224,49,49,.45)" : css("--concl"));
 	for (const e of s.marks) edges += edgeMark(e, css("--used-mark"), false, 8);
@@ -339,6 +351,17 @@ function stepOverlay(s, cells, edges, rings) {
 		const [x, y] = centerXY(s.galaxy);
 		rings += `<circle class="ring" cx="${x}" cy="${y}" r="${CS * 0.32}"/>`;
 	}
+	// Number the facts this step follows from at their cells.
+	s.premise_steps.forEach((j, i) => {
+		const p = list[j];
+		if (!p || !p.cells.length) return;
+		for (const c of p.cells) cells += cellRect(c, css("--premise"));
+		const [r, cc] = cellRC(p.cells[0]);
+		const x = PAD + (cc + 0.5) * CS;
+		const y = PAD + (r + 0.5) * CS;
+		rings += `<circle cx="${x}" cy="${y}" r="${CS * 0.22}" style="fill:#fff;stroke:${css("--accent")};stroke-width:2"/>` +
+			`<text x="${x}" y="${y + CS * 0.09}" text-anchor="middle" style="font:bold ${CS * 0.26}px sans-serif;fill:${css("--accent")}">${i + 1}</text>`;
+	});
 	return { cells, edges, rings };
 }
 
@@ -444,13 +467,9 @@ function levelName(d) {
 	return t("level_name_" + d);
 }
 
-function flatten(steps, depth = 0) {
-	const out = [];
-	for (const s of steps) {
-		if (s.kind === "rule" && s.rule === "trial" && s.inner.length) out.push(...flatten(s.inner, depth + 1));
-		out.push({ step: s, depth });
-	}
-	return out;
+/** Navigation over an explanation: a stack of (list of steps, index). */
+function explanation(steps) {
+	return steps.length ? [{ list: steps, idx: steps.length - 1 }] : [];
 }
 
 function stepText(s) {
@@ -460,7 +479,7 @@ function stepText(s) {
 			if (s.rule === "nowall" && !s.premise_cells.length) return t("r_nowall_geom");
 			return t("r_" + s.rule);
 		case "only":
-			return t("r_only");
+			return t(s.premise_steps.length ? "r_only" : "r_only_geom");
 		case "edge":
 			return t(s.rule === "wall" ? "r_edge_wall" : "r_edge_nowall");
 		default:
@@ -475,24 +494,34 @@ function legend() {
 }
 
 function stepsNav(o) {
-	const n = o.flat.length;
-	const { step, depth } = o.flat[o.stepIdx];
-	return (
-		`<div class="${depth ? "depth" : ""}"><p>${esc(stepText(step))}</p></div>` +
-		`<div class="steps-nav"><button data-act="first">⏮</button><button data-act="prev">◀</button>` +
-		`<span>${esc(t("step_of", { i: o.stepIdx + 1, n }))}</span>` +
-		`<button data-act="next">▶</button><button data-act="last">⏭</button></div>` +
-		legend()
-	);
+	const { list, step } = current(o);
+	let html = `<p>${esc(stepText(step))}</p>`;
+	if (step.premise_steps.length) {
+		html += `<p class="muted">${esc(t("follows_from"))}</p><ol class="premises">`;
+		step.premise_steps.forEach((j, i) => {
+			const p = list[j];
+			html += `<li><span class="badge">${badge(i)}</span> ${esc(stepText(p))} <button data-act="why" data-step="${j}">${esc(t("why"))}</button></li>`;
+		});
+		html += "</ol>";
+	}
+	if (step.kind === "rule" && step.rule === "trial" && step.inner.length) {
+		html += `<p><button data-act="inner">${esc(t("show_trial"))}</button></p>`;
+	}
+	if (o.nav.length > 1) html += `<p><button data-act="back">◀ ${esc(t("back"))}</button></p>`;
+	return html + legend();
 }
 
 $("panel").addEventListener("click", (ev) => {
 	const act = ev.target.closest("[data-act]")?.dataset.act;
 	if (!act) return;
 	const o = S.overlay;
-	if (["first", "prev", "next", "last"].includes(act) && o && o.flat) {
-		const n = o.flat.length;
-		o.stepIdx = { first: 0, prev: Math.max(0, o.stepIdx - 1), next: Math.min(n - 1, o.stepIdx + 1), last: n - 1 }[act];
+	if (["why", "inner", "back"].includes(act) && o && o.nav) {
+		const top = o.nav[o.nav.length - 1];
+		if (act === "why") o.nav.push({ list: top.list, idx: +ev.target.closest("[data-step]").dataset.step });
+		else if (act === "inner") {
+			const inner = top.list[top.idx].inner;
+			o.nav.push({ list: inner, idx: inner.length - 1 });
+		} else o.nav.pop();
 		renderOverlay();
 		refreshPanel();
 	} else if (act === "hint-next") {
@@ -530,7 +559,7 @@ function onHint() {
 		);
 	}
 	if (r.status === "done") return setPanel(() => `<p>${esc(t("hint_done"))}</p>`);
-	S.overlay = { type: "hint", hint: r, level: 1, flat: flatten(r.steps), stepIdx: 0 };
+	S.overlay = { type: "hint", hint: r, level: 1, nav: explanation(r.steps) };
 	renderOverlay();
 	setPanel(hintPanel);
 }
@@ -547,7 +576,7 @@ function hintPanel() {
 		if (o.level === 2) {
 			html += `<p><button data-act="hint-next">${esc(t("hint_why"))}</button> <button data-act="hint-apply">${esc(t("hint_apply"))}</button></p>`;
 		} else {
-			html += o.flat.length ? stepsNav(o) : `<p>${esc(t("hint_search"))}</p>`;
+			html += o.nav.length ? stepsNav(o) : `<p>${esc(t("hint_search"))}</p>`;
 			html += `<p><button data-act="hint-apply">${esc(t("hint_apply"))}</button></p>`;
 		}
 	}
@@ -592,13 +621,13 @@ function onContra() {
 			renderOverlay();
 			return setPanel(() => `<p>${esc(t("contra_none"))}</p>`);
 		}
-		S.overlay = { type: "contra", marks: r.marks, flat: flatten(r.steps), stepIdx: 0, difficulty: r.difficulty };
+		S.overlay = { type: "contra", marks: r.marks, nav: explanation(r.steps), difficulty: r.difficulty };
 		renderOverlay();
 		setPanel(() => {
 			const o = S.overlay;
 			if (!o || o.type !== "contra") return "";
 			let html = `<p>${esc(t("contra_found", { n: o.marks.length }))}</p><p class="muted">${esc(t("hint_level", { level: levelName(o.difficulty) }))}</p>`;
-			html += o.flat.length ? stepsNav(o) : `<p>${esc(t("contra_search"))}</p>`;
+			html += o.nav.length ? stepsNav(o) : `<p>${esc(t("contra_search"))}</p>`;
 			return html;
 		});
 	});

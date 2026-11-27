@@ -61,3 +61,6 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
 - 02:40 step 8 done: bookmarklet checked on the real site (`tools/browser/test_bookmarklet.js`, one
   page load, third-party requests blocked). Contradiction fallback no longer searches: with a unique
   solution a single wrong mark is already contradictory.
+- 02:46 generator: more attempts, galaxy sizes cycle per difficulty (wasm: 20x20 hard in ~60 ms).
+  Explanations: closed-region rule, center steps hidden, steps link to premise steps; the UI shows
+  an explanation as a tree (conclusion, numbered premises with "why?", back). Median 6 steps.

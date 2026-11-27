@@ -44,14 +44,20 @@ pub fn rate(p: &Puzzle, _solution: &Solution) -> Difficulty {
 /// `target` difficulty as a bounded number of attempts gets.
 pub fn generate(width: usize, height: usize, target: Difficulty, seed: u64) -> Puzzle {
 	let mut rng = Rng::new(seed);
-	let attempts = if width * height > 400 { 6 } else { 20 };
+	// Attempts take milliseconds; bound them by the size of the grid.
+	let mut attempts = (60_000 / (width * height)).clamp(20, 300);
+	if target == Difficulty::Local && width * height > 200 {
+		// Big puzzles almost always need connectivity somewhere.
+		attempts = 10;
+	}
+	let sizes: &[usize] = match target {
+		Difficulty::Local => &[3, 4, 5, 6],
+		Difficulty::Connectivity => &[6, 8, 10],
+		_ => &[10, 14, 18, 24],
+	};
 	let mut best: Option<(u32, Puzzle)> = None;
-	for _ in 0..attempts {
-		let max_size = match target {
-			Difficulty::Local => 6,
-			Difficulty::Connectivity => 10,
-			_ => 18,
-		};
+	for attempt in 0..attempts {
+		let max_size = sizes[attempt % sizes.len()];
 		let owner = random_partition(width, height, max_size, &mut rng);
 		let Some(p) = make_unique(width, height, owner, &mut rng) else {
 			continue;
