@@ -46,10 +46,10 @@ The user returns around 2026-11-27 07:40 UTC. When the final result is ready ear
 10. [ ] Polish: mobile layout, screenshots checked, README with usage; send to Telegram.
 
 ## Log
-- 02:20 step 1 done: feature `sat` optional, `wasm/` crate builds for wasm32.
-- 02:55 steps 2-3 done: `engine.rs` (bitset domains, reasons, undo; rules incl. reachability and
+- 02:14 step 1 done: feature `sat` optional, `wasm/` crate builds for wasm32.
+- 02:19 steps 2-3 done: `engine.rs` (bitset domains, reasons, undo; rules incl. reachability and
   articulation points), `search.rs` (binary DFS). Corpus: local rules solve 14/83, + connectivity
   73/83; search solves all 83 uniquely with matching hashes in 0.12 s total.
-- 03:15 steps 4-5 done: `assist.rs`. Playing all 80 corpus puzzles up to 15x15 by hints only: 14200
+- 02:22 steps 4-5 done: `assist.rs`. Playing all 80 corpus puzzles up to 15x15 by hints only: 14200
   hints, all right (local 12915, connectivity 1258, trial 27, search 0), slowest 23 ms native.
   Contradictions: deletion-based minimal mark sets, checked by search. The tail is done in JS.
