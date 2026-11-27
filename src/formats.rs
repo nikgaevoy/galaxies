@@ -121,13 +121,16 @@ pub fn to_puzzlink(p: &Puzzle) -> String {
 }
 
 /// The helper's own code: `galaxies:W:H:TASK[:PROGRESS]`, where PROGRESS has
-/// one character per edge: `0` unmarked, `1` wall, `2` no wall.
+/// one character per edge: `0` unmarked, `1` wall, `2` no wall. Painted
+/// cells are not part of the code.
 pub fn to_code(p: &Puzzle, marks: &[Mark]) -> String {
 	let mut s = format!("galaxies:{}:{}:{}", p.width, p.height, to_site_task(p));
 	if !marks.is_empty() {
 		let mut progress = vec!['0'; p.num_edges()];
 		for m in marks {
-			progress[m.edge] = if m.kind == MarkKind::Wall { '1' } else { '2' };
+			if let Mark::Edge { edge, kind } = *m {
+				progress[edge] = if kind == MarkKind::Wall { '1' } else { '2' };
+			}
 		}
 		s.push(':');
 		s.extend(progress);
@@ -146,8 +149,8 @@ fn from_code(code: &str) -> Result<Parsed, String> {
 	if let Some(progress) = rest.first() {
 		for (edge, ch) in progress.chars().enumerate().take(puzzle.num_edges()) {
 			match ch {
-				'1' => marks.push(Mark { edge, kind: MarkKind::Wall }),
-				'2' => marks.push(Mark { edge, kind: MarkKind::NoWall }),
+				'1' => marks.push(Mark::Edge { edge, kind: MarkKind::Wall }),
+				'2' => marks.push(Mark::Edge { edge, kind: MarkKind::NoWall }),
 				_ => {}
 			}
 		}
@@ -230,7 +233,7 @@ mod tests {
 			assert_eq!(parsed.task.as_deref(), Some("cdcntdwd"));
 		}
 		let p = Puzzle::from_site_task("cdcntdwd", 5, 5).unwrap();
-		let marks = [Mark { edge: 3, kind: MarkKind::Wall }, Mark { edge: 7, kind: MarkKind::NoWall }];
+		let marks = [Mark::Edge { edge: 3, kind: MarkKind::Wall }, Mark::Edge { edge: 7, kind: MarkKind::NoWall }];
 		let parsed = parse(&to_code(&p, &marks)).unwrap();
 		assert_eq!(parsed.marks, marks);
 		assert!(parse(&to_puzzlink(&p)).is_ok());

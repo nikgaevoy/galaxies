@@ -5,7 +5,9 @@ use galaxies::{puzzle::Puzzle, solve::solve};
 const USAGE: &str = "usage:
   galaxies solve TASK WIDTH HEIGHT [HASH]   solve a puzzle-galaxies.com task
   galaxies bench FILE                       solve every `label width height task hash` line
-  galaxies gen WIDTH HEIGHT LEVEL [SEEDS]   generate puzzles (LEVEL: local, connectivity, trial)";
+  galaxies gen WIDTH HEIGHT LEVEL [SEEDS]   generate puzzles (LEVEL: local, connectivity, trial, search)
+  galaxies corpus WIDTH HEIGHT LEVEL N [FIRST_SEED]
+                                            generated puzzles as corpus lines (label w h task hash)";
 
 fn main() -> ExitCode {
 	let args: Vec<String> = std::env::args().skip(1).collect();
@@ -15,6 +17,8 @@ fn main() -> ExitCode {
 		["bench", file] => cmd_bench(file),
 		["gen", w, h, level] => cmd_gen(w, h, level, "1"),
 		["gen", w, h, level, seeds] => cmd_gen(w, h, level, seeds),
+		["corpus", w, h, level, n] => cmd_corpus(w, h, level, n, "1"),
+		["corpus", w, h, level, n, first] => cmd_corpus(w, h, level, n, first),
 		_ => Err(USAGE.to_string()),
 	};
 	match result {
@@ -128,6 +132,7 @@ fn cmd_gen(w: &str, h: &str, level: &str, seeds: &str) -> Result<bool, String> {
 		"local" => Difficulty::Local,
 		"connectivity" => Difficulty::Connectivity,
 		"trial" => Difficulty::Trial,
+		"search" => Difficulty::Search,
 		_ => return Err(format!("unknown level {level:?}")),
 	};
 	let mut hits = 0;
@@ -137,13 +142,44 @@ fn cmd_gen(w: &str, h: &str, level: &str, seeds: &str) -> Result<bool, String> {
 		let p = generate::generate(dim(w)?, dim(h)?, target, seed);
 		let t = ms(start.elapsed());
 		let unique = search::solve(&p, &[], 2).solutions.len() == 1;
-		let d = galaxies::assist::rate(&p);
+		let (d, trials) = galaxies::assist::rate_detail(&p);
 		hits += usize::from(d == target);
 		if seeds == 1 {
 			print!("{}", p.render(None));
 		}
-		println!("seed {seed}: {} galaxies, {d:?}, unique {unique}, {t:.1} ms, {}", p.num_galaxies(), formats::to_code(&p, &[]));
+		println!(
+			"seed {seed}: {} galaxies, {d:?} ({trials} trials), unique {unique}, {t:.1} ms, {}",
+			p.num_galaxies(),
+			formats::to_code(&p, &[])
+		);
 	}
 	println!("{hits} of {seeds} at the requested level");
+	Ok(true)
+}
+
+fn cmd_corpus(w: &str, h: &str, level: &str, n: &str, first: &str) -> Result<bool, String> {
+	use galaxies::{assist::Difficulty, formats, generate, search};
+	let num = |s: &str| s.parse::<usize>().map_err(|e| format!("bad number {s:?}: {e}"));
+	let (w, h, n, first) = (num(w)?, num(h)?, num(n)?, num(first)?);
+	let target = match level {
+		"local" => Difficulty::Local,
+		"connectivity" => Difficulty::Connectivity,
+		"trial" => Difficulty::Trial,
+		"search" => Difficulty::Search,
+		_ => return Err(format!("unknown level {level:?}")),
+	};
+	for seed in first..first + n {
+		let start = std::time::Instant::now();
+		let p = generate::generate(w, h, target, seed as u64);
+		let found = search::solve(&p, &[], 2);
+		if found.solutions.len() != 1 {
+			return Err(format!("seed {seed}: not unique"));
+		}
+		let (d, trials) = galaxies::assist::rate_detail(&p);
+		let task = formats::to_site_task(&p);
+		let hash = found.solutions[0].site_hash(&p, &task);
+		println!("gen-{w}x{h}-{level}-{seed} {w} {h} {task} {hash}");
+		eprintln!("seed {seed}: {} galaxies, {d:?}, {trials} trials, {:.0} ms", p.num_galaxies(), ms(start.elapsed()));
+	}
 	Ok(true)
 }

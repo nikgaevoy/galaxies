@@ -4,11 +4,25 @@
 use std::time::Instant;
 
 use galaxies::{
-	assist::{Difficulty, HintOutcome, hint},
-	engine::Mark,
-	puzzle::Puzzle,
+	assist::{Difficulty, Hint, HintOutcome, Target, hint},
+	engine::{Mark, MarkKind},
+	puzzle::{Puzzle, Solution},
 	search,
 };
+
+/// The mark a hint asks for, checked against the solution.
+fn apply(p: &Puzzle, s: &Solution, h: &Hint, what: &str) -> Mark {
+	match h.target {
+		Target::Wall(e) => {
+			assert!(s.is_wall(p, e), "{what}: wrong wall hint");
+			Mark::Edge { edge: e, kind: MarkKind::Wall }
+		}
+		Target::Paint(c, k) => {
+			assert_eq!(s.owner[c], k, "{what}: wrong paint hint");
+			Mark::Paint { cell: c, galaxy: k }
+		}
+	}
+}
 
 #[test]
 fn play_small_corpus_with_hints() {
@@ -44,9 +58,8 @@ fn play(max_size: usize) {
 			}
 			match outcome {
 				HintOutcome::Hint(hnt) => {
-					assert_eq!(hnt.kind == galaxies::engine::MarkKind::Wall, s.is_wall(&p, hnt.edge), "{label} {task}: wrong hint");
 					counts[hnt.difficulty as usize] += 1;
-					marks.push(Mark { edge: hnt.edge, kind: hnt.kind });
+					marks.push(apply(&p, &s, &hnt, &format!("{label} {task}")));
 				}
 				HintOutcome::Done => break,
 				HintOutcome::Errors => panic!("{label} {task}: errors reported for right marks"),
@@ -66,10 +79,7 @@ fn play(max_size: usize) {
 
 #[test]
 fn contradictions_in_corpus() {
-	use galaxies::{
-		assist::{ContradictionOutcome, contradiction, is_wrong},
-		engine::MarkKind,
-	};
+	use galaxies::assist::{ContradictionOutcome, contradiction, is_wrong};
 	let path = format!("{}/corpus.txt", env!("CARGO_MANIFEST_DIR"));
 	let text = std::fs::read_to_string(&path).unwrap();
 	let mut seed = 12345u64;
@@ -87,17 +97,16 @@ fn contradictions_in_corpus() {
 		// A third of the edges marked right, then one wrong mark.
 		let mut marks: Vec<Mark> = (0..p.num_edges())
 			.filter(|_| rand(3) == 0)
-			.map(|e| Mark { edge: e, kind: if s.is_wall(&p, e) { MarkKind::Wall } else { MarkKind::NoWall } })
+			.map(|e| Mark::Edge { edge: e, kind: if s.is_wall(&p, e) { MarkKind::Wall } else { MarkKind::NoWall } })
 			.collect();
 		let e = rand(p.num_edges());
-		marks.retain(|m| m.edge != e);
+		marks.retain(|m| !matches!(m, Mark::Edge { edge, .. } if *edge == e));
 		let kind = if s.is_wall(&p, e) { MarkKind::NoWall } else { MarkKind::Wall };
-		marks.push(Mark { edge: e, kind });
+		marks.push(Mark::Edge { edge: e, kind });
 		match contradiction(&p, &s, &marks) {
 			ContradictionOutcome::Consistent => panic!("{label} {task}: missed a wrong mark"),
-			ContradictionOutcome::Contradiction { marks: edges, difficulty, .. } => {
+			ContradictionOutcome::Contradiction { marks: set, difficulty, .. } => {
 				by_level[difficulty as usize] += 1;
-				let set: Vec<Mark> = marks.iter().copied().filter(|m| edges.contains(&m.edge)).collect();
 				assert!(set.iter().any(|m| is_wrong(&p, &s, m)), "{label} {task}: no wrong mark in the set");
 				assert!(search::solve(&p, &set, 1).solutions.is_empty(), "{label} {task}: the set is satisfiable");
 			}
@@ -108,10 +117,7 @@ fn contradictions_in_corpus() {
 
 #[test]
 fn single_wrong_marks_are_their_own_contradiction() {
-	use galaxies::{
-		assist::{ContradictionOutcome, contradiction},
-		engine::MarkKind,
-	};
+	use galaxies::assist::{ContradictionOutcome, contradiction};
 	let path = format!("{}/corpus.txt", env!("CARGO_MANIFEST_DIR"));
 	let text = std::fs::read_to_string(&path).unwrap();
 	let mut by_level = [0usize; 5];
@@ -121,9 +127,10 @@ fn single_wrong_marks_are_their_own_contradiction() {
 		let s = search::solve(&p, &[], 1).solutions.remove(0);
 		for e in (0..p.num_edges()).step_by(7) {
 			let kind = if s.is_wall(&p, e) { MarkKind::NoWall } else { MarkKind::Wall };
-			match contradiction(&p, &s, &[Mark { edge: e, kind }]) {
+			let wrong = Mark::Edge { edge: e, kind };
+			match contradiction(&p, &s, &[wrong]) {
 				ContradictionOutcome::Contradiction { marks, difficulty, .. } => {
-					assert_eq!(marks, [e], "{label} {task} edge {e}");
+					assert_eq!(marks, [wrong], "{label} {task} edge {e}");
 					by_level[difficulty as usize] += 1;
 				}
 				ContradictionOutcome::Consistent => panic!("{label} {task} edge {e}: missed"),
@@ -151,7 +158,7 @@ fn explanation_lengths() {
 		while let HintOutcome::Hint(hnt) = hint(&p, &s, &marks) {
 			let inner: usize = hnt.steps.iter().map(|st| st.inner.len()).sum();
 			lengths.push((hnt.steps.len() + inner, format!("{label} {task} {:?}", hnt.difficulty)));
-			marks.push(Mark { edge: hnt.edge, kind: hnt.kind });
+			marks.push(apply(&p, &s, &hnt, label));
 		}
 	}
 	lengths.sort();
@@ -185,6 +192,6 @@ fn show_long_explanation() {
 			}
 			break;
 		}
-		marks.push(Mark { edge: hnt.edge, kind: hnt.kind });
+		marks.push(apply(&p, &s, &hnt, "show"));
 	}
 }

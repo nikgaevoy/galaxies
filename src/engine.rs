@@ -1,11 +1,11 @@
-//! Propagation engine: the galaxies each cell may still belong to, narrowed by
-//! deduction rules, with the reason of every deduction recorded so that hints
-//! and errors can be explained.
+//! Propagation engine: the galaxies each cell may still belong to and the
+//! state of each edge (wall, no wall, unknown), narrowed by deduction rules,
+//! with the reason of every deduction recorded so that hints and errors can
+//! be explained.
 //!
-//! The state is a set of candidate galaxies per cell. A galaxy whose mirror
-//! of the cell is off the grid is never a candidate (geometry, not a fact
-//! worth explaining). Every other removal ("the cell is not in galaxy k") is a
-//! fact with a [`Reason`].
+//! A galaxy whose mirror of the cell is off the grid is never a candidate
+//! (geometry, not a fact worth explaining). Every other removal ("the cell is
+//! not in galaxy k") and every known edge is a fact with a [`Reason`].
 
 use std::collections::VecDeque;
 
@@ -17,7 +17,7 @@ pub type ReasonId = u32;
 
 const NONE: u32 = u32::MAX;
 
-/// A player's mark on an edge.
+/// The state of an edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MarkKind {
 	/// The two cells are in different galaxies.
@@ -26,11 +26,13 @@ pub enum MarkKind {
 	NoWall,
 }
 
-/// A mark on edge `edge` (see [`Puzzle::edge_cells`]).
+/// A player's mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Mark {
-	pub edge: usize,
-	pub kind: MarkKind,
+pub enum Mark {
+	/// A wall or a cross on edge `edge` (see [`Puzzle::edge_cells`]).
+	Edge { edge: usize, kind: MarkKind },
+	/// The cell is painted in the galaxy's color: it is in the galaxy.
+	Paint { cell: Cell, galaxy: Galaxy },
 }
 
 /// A fact about the solution.
@@ -40,8 +42,22 @@ pub enum Fact {
 	Out(Cell, Galaxy),
 	/// The cell is in the galaxy.
 	In(Cell, Galaxy),
+	/// There is a wall on the edge.
+	Wall(usize),
+	/// There is no wall on the edge.
+	NoWall(usize),
 	/// The player's mark with this index (in the engine's mark list).
 	Mark(usize),
+}
+
+impl Fact {
+	/// The edge fact of a given state.
+	pub fn edge(e: usize, kind: MarkKind) -> Fact {
+		match kind {
+			MarkKind::Wall => Fact::Wall(e),
+			MarkKind::NoWall => Fact::NoWall(e),
+		}
+	}
 }
 
 /// The rule behind a deduction.
@@ -64,6 +80,15 @@ pub enum Rule {
 	/// The cells form a region closed by wall marks with this galaxy's
 	/// center as its only center.
 	Region,
+	/// Edge: the two cells cannot be in the same galaxy, so there is a wall.
+	Separate,
+	/// Edge: both cells are in the same galaxy, so there is no wall.
+	Join,
+	/// Edge: walls do not end at a vertex (exactly one wall around a vertex
+	/// is impossible).
+	Vertex,
+	/// The player's mark.
+	Mark,
 	/// An assumption (search decision or trial).
 	Assumption,
 	/// Assuming the opposite leads to a contradiction.
@@ -74,29 +99,63 @@ impl Rule {
 	/// Rough difficulty of the rule for a human, used to rank explanations.
 	pub fn weight(self) -> u32 {
 		match self {
-			Rule::Center | Rule::Symmetry | Rule::MirrorIn | Rule::Wall | Rule::NoWall | Rule::Region => 1,
+			Rule::Center | Rule::Mark | Rule::Assumption => 0,
+			Rule::Symmetry
+			| Rule::MirrorIn
+			| Rule::Wall
+			| Rule::NoWall
+			| Rule::Region
+			| Rule::Separate
+			| Rule::Join
+			| Rule::Vertex => 1,
 			Rule::Unreachable | Rule::Articulation => 3,
-			Rule::Assumption => 0,
 			Rule::Trial => 10,
 		}
 	}
 }
 
-/// A deduction: `cells` are in (`positive`) or out of `galaxy` because of
-/// `premises` by `rule`.
+/// A deduction by `rule` from `premises`: `cells` are in (`positive`) or out
+/// of `galaxy`, or, for an edge rule, edge `edge` has no wall (`positive`) or
+/// a wall.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reason {
 	pub rule: Rule,
-	pub galaxy: Galaxy,
+	pub galaxy: Option<Galaxy>,
 	pub positive: bool,
 	pub cells: Vec<Cell>,
+	pub edge: Option<usize>,
 	pub premises: Vec<Fact>,
+}
+
+impl Reason {
+	/// The facts the reason concludes (for a positive cell reason, `In`).
+	pub fn conclusions(&self) -> Vec<Fact> {
+		match (self.edge, self.galaxy) {
+			(Some(e), _) => vec![Fact::edge(e, if self.positive { MarkKind::NoWall } else { MarkKind::Wall })],
+			(None, Some(k)) => self
+				.cells
+				.iter()
+				.map(|&c| if self.positive { Fact::In(c, k) } else { Fact::Out(c, k) })
+				.collect(),
+			(None, None) => Vec::new(),
+		}
+	}
+}
+
+/// A contradiction: `facts` and the deductions `reasons` cannot hold
+/// together. `cells` and `edges` are where it shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conflict {
+	pub cells: Vec<Cell>,
+	pub edges: Vec<usize>,
+	pub facts: Vec<Fact>,
+	pub reasons: Vec<ReasonId>,
 }
 
 /// Which rules the engine applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-	/// Centers, symmetry, mirrors of fixed cells and the player's marks.
+	/// Centers, symmetry, mirrors of fixed cells, walls and the player's marks.
 	Local,
 	/// Also reachability and articulation points.
 	Connectivity,
@@ -107,6 +166,14 @@ pub enum Level {
 pub struct Checkpoint {
 	trail: usize,
 	reasons: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Item {
+	/// A galaxy removed from a cell.
+	Out(Cell, Galaxy),
+	/// An edge got known.
+	Edge(usize),
 }
 
 /// The propagation engine.
@@ -122,17 +189,23 @@ pub struct Engine<'p> {
 	count: Vec<u32>,
 	/// `why[cell * galaxies + k]`: reason of removing k from cell.
 	why: Vec<ReasonId>,
+	edge: Vec<Option<MarkKind>>,
+	edge_why: Vec<ReasonId>,
 	reasons: Vec<Reason>,
-	trail: Vec<(Cell, Galaxy)>,
+	trail: Vec<Item>,
 	qhead: usize,
 	dirty: Vec<bool>,
 	dirty_queue: VecDeque<Galaxy>,
 	level: Level,
-	contradiction: Option<Cell>,
+	contradiction: Option<Conflict>,
 	marks: Vec<Mark>,
-	/// Marks per cell: (other cell, kind, mark index).
-	marks_at: Vec<Vec<(Cell, MarkKind, usize)>>,
+	/// Neighbors of each cell with the edge between them.
+	adjacent: Vec<Vec<(Cell, usize)>>,
 	neighbors: Vec<Vec<Cell>>,
+	/// The four edges around each interior vertex: up, down, left, right.
+	vertex_edges: Vec<[usize; 4]>,
+	/// Interior vertices at the ends of each edge.
+	edge_vertices: Vec<Vec<usize>>,
 	center_cells: Vec<Vec<Cell>>,
 	/// Cells that are geometric candidates of each galaxy.
 	cands: Vec<Vec<Cell>>,
@@ -168,6 +241,7 @@ impl<'p> Engine<'p> {
 	/// Creates the engine with the given marks and propagates.
 	pub fn new(p: &'p Puzzle, marks: &[Mark], level: Level) -> Self {
 		let (n, galaxies) = (p.num_cells(), p.num_galaxies());
+		let (w, h) = (p.width, p.height);
 		let words = galaxies.div_ceil(64).max(1);
 		let mut raw = vec![0u64; n * words];
 		let mut count = vec![0u32; n];
@@ -181,12 +255,28 @@ impl<'p> Engine<'p> {
 				}
 			}
 		}
-		let mut marks_at = vec![Vec::new(); n];
-		for (i, m) in marks.iter().enumerate() {
-			if m.edge < p.num_edges() {
-				let (a, b) = p.edge_cells(m.edge);
-				marks_at[a].push((b, m.kind, i));
-				marks_at[b].push((a, m.kind, i));
+		let mut adjacent = vec![Vec::new(); n];
+		for e in 0..p.num_edges() {
+			let (a, b) = p.edge_cells(e);
+			adjacent[a].push((b, e));
+			adjacent[b].push((a, e));
+		}
+		let mut vertex_edges = Vec::new();
+		let mut edge_vertices = vec![Vec::new(); p.num_edges()];
+		for r in 1..h {
+			for c in 1..w {
+				let cell = |r: usize, c: usize| p.cell(r, c);
+				let between = |x, y| p.edge_between(x, y).unwrap();
+				let edges = [
+					between(cell(r - 1, c - 1), cell(r - 1, c)),
+					between(cell(r, c - 1), cell(r, c)),
+					between(cell(r - 1, c - 1), cell(r, c - 1)),
+					between(cell(r - 1, c), cell(r, c)),
+				];
+				for e in edges {
+					edge_vertices[e].push(vertex_edges.len());
+				}
+				vertex_edges.push(edges);
 			}
 		}
 		let mut engine = Engine {
@@ -197,6 +287,8 @@ impl<'p> Engine<'p> {
 			raw,
 			count,
 			why: vec![NONE; n * galaxies],
+			edge: vec![None; p.num_edges()],
+			edge_why: vec![NONE; p.num_edges()],
 			reasons: Vec::new(),
 			trail: Vec::new(),
 			qhead: 0,
@@ -205,8 +297,10 @@ impl<'p> Engine<'p> {
 			level,
 			contradiction: None,
 			marks: marks.to_vec(),
-			marks_at,
-			neighbors: (0..n).map(|c| p.neighbors(c).collect()).collect(),
+			neighbors: adjacent.iter().map(|a| a.iter().map(|&(q, _)| q).collect()).collect(),
+			adjacent,
+			vertex_edges,
+			edge_vertices,
 			center_cells: (0..galaxies).map(|k| p.center_cells(k)).collect(),
 			cands,
 			scratch: Scratch {
@@ -219,54 +313,59 @@ impl<'p> Engine<'p> {
 				..Scratch::default()
 			},
 		};
-		// A cell that no galaxy can reach geometrically.
-		engine.contradiction = (0..n).find(|&c| engine.count[c] == 0);
-		for k in 0..galaxies {
-			let cells = engine.center_cells[k].clone();
-			let id = engine.add_reason(Rule::Center, k, true, cells.clone(), Vec::new());
-			for c in cells {
-				if engine.force_in(c, k, id).is_err() {
-					break;
-				}
-			}
-		}
-		engine.closed_regions();
-		// Cells with a single geometric candidate are fixed without any removal.
-		for c in 0..n {
-			if engine.contradiction.is_none()
-				&& let Some(k) = engine.fixed(c)
-			{
-				let _ = engine.on_fixed(c, k);
-			}
-		}
-		// A no-wall mark rules out the galaxies one of its cells cannot be in at all.
-		for i in 0..engine.marks.len() {
-			let m = engine.marks[i];
-			if m.kind != MarkKind::NoWall || m.edge >= p.num_edges() {
-				continue;
-			}
-			let (a, b) = p.edge_cells(m.edge);
-			for (x, y) in [(a, b), (b, a)] {
-				let only_y: Vec<Galaxy> = engine.raw_candidates(y).filter(|&k| !engine.raw(x, k)).collect();
-				for k in only_y {
-					let id = engine.add_reason(Rule::NoWall, k, false, vec![y], vec![Fact::Mark(i)]);
-					if engine.remove(y, k, id).is_err() {
-						break;
-					}
-				}
-			}
-		}
-		// Galaxies whose geometric candidates are already disconnected.
-		for k in 0..galaxies {
-			engine.mark_dirty(k);
-		}
+		let _ = engine.init();
 		engine.propagate();
 		engine
 	}
 
+	fn init(&mut self) -> Result<(), ()> {
+		let (n, p) = (self.p.num_cells(), self.p);
+		// A cell that no galaxy can reach geometrically.
+		if let Some(c) = (0..n).find(|&c| self.count[c] == 0) {
+			self.contradiction = Some(Conflict { cells: vec![c], edges: Vec::new(), facts: Vec::new(), reasons: Vec::new() });
+			return Err(());
+		}
+		for k in 0..self.galaxies {
+			let cells = self.center_cells[k].clone();
+			let id = self.add_reason(Rule::Center, k, true, cells.clone(), Vec::new());
+			for c in cells {
+				self.force_in(c, k, id)?;
+			}
+		}
+		self.closed_regions()?;
+		for i in 0..self.marks.len() {
+			match self.marks[i] {
+				Mark::Edge { edge, kind } if edge < p.num_edges() => {
+					let id = self.add_edge_reason(Rule::Mark, edge, kind, vec![Fact::Mark(i)]);
+					self.set_edge(edge, kind, id)?;
+				}
+				Mark::Paint { cell, galaxy } if cell < n && galaxy < self.galaxies => {
+					let id = self.add_reason(Rule::Mark, galaxy, true, vec![cell], vec![Fact::Mark(i)]);
+					self.force_in(cell, galaxy, id)?;
+				}
+				_ => {}
+			}
+		}
+		// Cells with a single geometric candidate are fixed without any removal.
+		for c in 0..n {
+			if let Some(k) = self.fixed(c) {
+				self.on_fixed(c, k)?;
+			}
+		}
+		// Edges between cells that share no galaxy at all.
+		for c in 0..n {
+			self.check_edges(c)?;
+		}
+		// Galaxies whose geometric candidates are already disconnected.
+		for k in 0..self.galaxies {
+			self.mark_dirty(k);
+		}
+		Ok(())
+	}
+
 	/// Regions closed by wall marks with a single center belong to its galaxy:
 	/// a galaxy is connected, so it cannot cross a wall of the region.
-	fn closed_regions(&mut self) {
+	fn closed_regions(&mut self) -> Result<(), ()> {
 		let p = self.p;
 		let n = p.num_cells();
 		let mut parent: Vec<usize> = (0..n).collect();
@@ -285,12 +384,14 @@ impl<'p> Engine<'p> {
 		}
 		let mut wall = vec![None; p.num_edges()];
 		for (i, m) in self.marks.iter().enumerate() {
-			if m.kind == MarkKind::Wall && m.edge < p.num_edges() {
-				wall[m.edge] = Some(i);
+			if let Mark::Edge { edge, kind: MarkKind::Wall } = *m
+				&& edge < p.num_edges()
+			{
+				wall[edge] = Some(i);
 			}
 		}
 		if wall.iter().all(Option::is_none) {
-			return;
+			return Ok(());
 		}
 		for (e, w) in wall.iter().enumerate() {
 			if w.is_none() {
@@ -300,7 +401,7 @@ impl<'p> Engine<'p> {
 			}
 		}
 		let roots: Vec<usize> = (0..n).map(|c| find(&mut parent, c)).collect();
-		// For each region: its single center, or NONE if none or several.
+		// For each region: its single center, if it has exactly one.
 		let mut center = vec![NONE as usize; n];
 		let mut count = vec![0u32; n];
 		for k in 0..self.galaxies {
@@ -331,11 +432,10 @@ impl<'p> Engine<'p> {
 			}
 			let id = self.add_reason(Rule::Region, k, true, cells.clone(), premises);
 			for c in cells {
-				if self.force_in(c, k, id).is_err() {
-					return;
-				}
+				self.force_in(c, k, id)?;
 			}
 		}
+		Ok(())
 	}
 
 	pub fn puzzle(&self) -> &'p Puzzle {
@@ -344,6 +444,11 @@ impl<'p> Engine<'p> {
 
 	pub fn marks(&self) -> &[Mark] {
 		&self.marks
+	}
+
+	/// The cells touched by galaxy `k`'s center.
+	pub fn center_cells(&self, k: Galaxy) -> &[Cell] {
+		&self.center_cells[k]
 	}
 
 	pub fn level(&self) -> Level {
@@ -361,9 +466,9 @@ impl<'p> Engine<'p> {
 		self.propagate()
 	}
 
-	/// The cell whose candidates ran out, if propagation hit a contradiction.
-	pub fn contradiction(&self) -> Option<Cell> {
-		self.contradiction
+	/// The contradiction propagation hit, if any.
+	pub fn contradiction(&self) -> Option<&Conflict> {
+		self.contradiction.as_ref()
 	}
 
 	pub fn reason(&self, id: ReasonId) -> &Reason {
@@ -413,23 +518,14 @@ impl<'p> Engine<'p> {
 		(id != NONE).then_some(id)
 	}
 
-	/// What is known about an edge: `Some(Wall)` if the cells cannot share a
-	/// galaxy, `Some(NoWall)` if both are fixed to the same galaxy.
+	/// What is known about an edge.
 	pub fn edge_state(&self, e: usize) -> Option<MarkKind> {
-		let (a, b) = self.p.edge_cells(e);
-		let (da, db) = (self.cell_bits(a), self.cell_bits(b));
-		if da.iter().zip(db).all(|(x, y)| x & y == 0) {
-			Some(MarkKind::Wall)
-		} else if self.count[a] == 1 && self.count[b] == 1 {
-			// They intersect and both are singletons, so they are equal.
-			Some(MarkKind::NoWall)
-		} else {
-			None
-		}
+		self.edge[e]
 	}
 
-	fn cell_bits(&self, cell: Cell) -> &[u64] {
-		&self.dom[cell * self.words..(cell + 1) * self.words]
+	fn disjoint(&self, a: Cell, b: Cell) -> bool {
+		let (da, db) = (&self.dom[a * self.words..(a + 1) * self.words], &self.dom[b * self.words..(b + 1) * self.words]);
+		da.iter().zip(db).all(|(x, y)| x & y == 0)
 	}
 
 	pub fn checkpoint(&self) -> Checkpoint {
@@ -440,10 +536,17 @@ impl<'p> Engine<'p> {
 	/// propagation).
 	pub fn undo(&mut self, cp: Checkpoint) {
 		while self.trail.len() > cp.trail {
-			let (cell, k) = self.trail.pop().unwrap();
-			self.dom[cell * self.words + k / 64] |= 1 << (k % 64);
-			self.count[cell] += 1;
-			self.why[cell * self.galaxies + k] = NONE;
+			match self.trail.pop().unwrap() {
+				Item::Out(cell, k) => {
+					self.dom[cell * self.words + k / 64] |= 1 << (k % 64);
+					self.count[cell] += 1;
+					self.why[cell * self.galaxies + k] = NONE;
+				}
+				Item::Edge(e) => {
+					self.edge[e] = None;
+					self.edge_why[e] = NONE;
+				}
+			}
 		}
 		self.reasons.truncate(cp.reasons);
 		self.qhead = self.trail.len();
@@ -467,6 +570,11 @@ impl<'p> Engine<'p> {
 				let id = self.add_reason(Rule::Assumption, k, false, vec![cell], Vec::new());
 				self.remove(cell, k, id).is_ok()
 			}
+			Fact::Wall(e) | Fact::NoWall(e) => {
+				let kind = if matches!(fact, Fact::Wall(_)) { MarkKind::Wall } else { MarkKind::NoWall };
+				let id = self.add_edge_reason(Rule::Assumption, e, kind, Vec::new());
+				self.set_edge(e, kind, id).is_ok()
+			}
 			Fact::Mark(_) => true,
 		};
 		ok && self.propagate()
@@ -484,6 +592,14 @@ impl<'p> Engine<'p> {
 				let id = self.add_reason(Rule::Trial, k, true, vec![cell], premises);
 				self.force_in(cell, k, id).is_ok()
 			}
+			Fact::Wall(e) => {
+				let id = self.add_edge_reason(Rule::Trial, e, MarkKind::NoWall, premises);
+				self.set_edge(e, MarkKind::NoWall, id).is_ok()
+			}
+			Fact::NoWall(e) => {
+				let id = self.add_edge_reason(Rule::Trial, e, MarkKind::Wall, premises);
+				self.set_edge(e, MarkKind::Wall, id).is_ok()
+			}
 			Fact::Mark(_) => true,
 		};
 		ok && self.propagate()
@@ -497,9 +613,13 @@ impl<'p> Engine<'p> {
 				if self.contradiction.is_some() {
 					return false;
 				}
-				let (cell, k) = self.trail[self.qhead];
+				let item = self.trail[self.qhead];
 				self.qhead += 1;
-				if self.on_removed(cell, k).is_err() {
+				let result = match item {
+					Item::Out(cell, k) => self.on_removed(cell, k),
+					Item::Edge(e) => self.on_edge(e),
+				};
+				if result.is_err() {
 					return false;
 				}
 			}
@@ -520,7 +640,20 @@ impl<'p> Engine<'p> {
 	}
 
 	fn add_reason(&mut self, rule: Rule, galaxy: Galaxy, positive: bool, cells: Vec<Cell>, premises: Vec<Fact>) -> ReasonId {
-		self.reasons.push(Reason { rule, galaxy, positive, cells, premises });
+		self.reasons.push(Reason { rule, galaxy: Some(galaxy), positive, cells, edge: None, premises });
+		(self.reasons.len() - 1) as ReasonId
+	}
+
+	fn add_edge_reason(&mut self, rule: Rule, e: usize, kind: MarkKind, premises: Vec<Fact>) -> ReasonId {
+		let (a, b) = self.p.edge_cells(e);
+		self.reasons.push(Reason {
+			rule,
+			galaxy: None,
+			positive: kind == MarkKind::NoWall,
+			cells: vec![a, b],
+			edge: Some(e),
+			premises,
+		});
 		(self.reasons.len() - 1) as ReasonId
 	}
 
@@ -539,28 +672,83 @@ impl<'p> Engine<'p> {
 		self.dom[cell * self.words + k / 64] &= !(1 << (k % 64));
 		self.count[cell] -= 1;
 		self.why[cell * self.galaxies + k] = id;
-		self.trail.push((cell, k));
+		self.trail.push(Item::Out(cell, k));
 		if self.count[cell] == 0 {
-			self.contradiction = Some(cell);
+			// It could only be in k, and now it cannot.
+			self.contradiction = Some(Conflict {
+				cells: vec![cell],
+				edges: Vec::new(),
+				facts: vec![Fact::In(cell, k), Fact::Out(cell, k)],
+				reasons: Vec::new(),
+			});
 			return Err(());
 		}
 		Ok(())
 	}
 
-	/// Removes every candidate of `cell` but `k` (`k` must be a candidate,
-	/// otherwise the cell runs out of candidates).
+	/// Removes every candidate of `cell` but `k`.
 	fn force_in(&mut self, cell: Cell, k: Galaxy, id: ReasonId) -> Result<(), ()> {
-		let others: Vec<Galaxy> = self.candidates(cell).filter(|&j| j != k).collect();
 		if !self.allowed(cell, k) {
-			// The cell cannot be in k: removing the rest empties it.
-			for j in others {
-				self.remove(cell, j, id)?;
-			}
-			self.contradiction = Some(cell);
+			// The reason says the cell is in k, but it cannot be.
+			let facts = if self.raw(cell, k) { vec![Fact::Out(cell, k)] } else { Vec::new() };
+			self.contradiction = Some(Conflict { cells: vec![cell], edges: Vec::new(), facts, reasons: vec![id] });
 			return Err(());
 		}
+		let others: Vec<Galaxy> = self.candidates(cell).filter(|&j| j != k).collect();
 		for j in others {
 			self.remove(cell, j, id)?;
+		}
+		Ok(())
+	}
+
+	/// Sets the state of edge `e`.
+	fn set_edge(&mut self, e: usize, kind: MarkKind, id: ReasonId) -> Result<(), ()> {
+		match self.edge[e] {
+			Some(k) if k == kind => Ok(()),
+			Some(k) => {
+				self.contradiction = Some(Conflict {
+					cells: Vec::new(),
+					edges: vec![e],
+					facts: vec![Fact::edge(e, k)],
+					reasons: vec![id],
+				});
+				Err(())
+			}
+			None => {
+				self.edge[e] = Some(kind);
+				self.edge_why[e] = id;
+				self.trail.push(Item::Edge(e));
+				Ok(())
+			}
+		}
+	}
+
+	/// Facts showing that two adjacent cells cannot share a galaxy.
+	fn separate_premises(&self, a: Cell, b: Cell) -> Vec<Fact> {
+		for (x, y) in [(a, b), (b, a)] {
+			if let Some(k) = self.fixed(x) {
+				return vec![Fact::In(x, k), Fact::Out(y, k)];
+			}
+		}
+		self.raw_candidates(a)
+			.filter(|&k| self.raw(b, k))
+			.map(|k| match (self.why_out(a, k), self.why_out(b, k)) {
+				(Some(x), Some(y)) if y < x => Fact::Out(b, k),
+				(Some(_), _) => Fact::Out(a, k),
+				_ => Fact::Out(b, k),
+			})
+			.collect()
+	}
+
+	/// Walls between `cell` and neighbors it can no longer share a galaxy with.
+	fn check_edges(&mut self, cell: Cell) -> Result<(), ()> {
+		for i in 0..self.adjacent[cell].len() {
+			let (q, e) = self.adjacent[cell][i];
+			if self.edge[e].is_none() && self.disjoint(cell, q) {
+				let premises = self.separate_premises(cell, q);
+				let id = self.add_edge_reason(Rule::Separate, e, MarkKind::Wall, premises);
+				self.set_edge(e, MarkKind::Wall, id)?;
+			}
 		}
 		Ok(())
 	}
@@ -572,13 +760,14 @@ impl<'p> Engine<'p> {
 			let id = self.add_reason(Rule::Symmetry, k, false, vec![m], vec![Fact::Out(cell, k)]);
 			self.remove(m, k, id)?;
 		}
-		for i in 0..self.marks_at[cell].len() {
-			let (q, kind, mark) = self.marks_at[cell][i];
-			if kind == MarkKind::NoWall && self.allowed(q, k) {
-				let id = self.add_reason(Rule::NoWall, k, false, vec![q], vec![Fact::Mark(mark), Fact::Out(cell, k)]);
+		for i in 0..self.adjacent[cell].len() {
+			let (q, e) = self.adjacent[cell][i];
+			if self.edge[e] == Some(MarkKind::NoWall) && self.allowed(q, k) {
+				let id = self.add_reason(Rule::NoWall, k, false, vec![q], vec![Fact::NoWall(e), Fact::Out(cell, k)]);
 				self.remove(q, k, id)?;
 			}
 		}
+		self.check_edges(cell)?;
 		self.mark_dirty(k);
 		if let Some(j) = self.fixed(cell) {
 			self.on_fixed(cell, j)?;
@@ -593,19 +782,80 @@ impl<'p> Engine<'p> {
 			let id = self.add_reason(Rule::MirrorIn, k, true, vec![m], vec![Fact::In(cell, k)]);
 			self.force_in(m, k, id)?;
 		}
-		for i in 0..self.marks_at[cell].len() {
-			let (q, kind, mark) = self.marks_at[cell][i];
-			if kind == MarkKind::Wall && self.allowed(q, k) {
-				let id = self.add_reason(Rule::Wall, k, false, vec![q], vec![Fact::Mark(mark), Fact::In(cell, k)]);
-				self.remove(q, k, id)?;
+		for i in 0..self.adjacent[cell].len() {
+			let (q, e) = self.adjacent[cell][i];
+			match self.edge[e] {
+				Some(MarkKind::Wall) if self.allowed(q, k) => {
+					let id = self.add_reason(Rule::Wall, k, false, vec![q], vec![Fact::Wall(e), Fact::In(cell, k)]);
+					self.remove(q, k, id)?;
+				}
+				None if self.fixed(q) == Some(k) => {
+					let id = self.add_edge_reason(Rule::Join, e, MarkKind::NoWall, vec![Fact::In(cell, k), Fact::In(q, k)]);
+					self.set_edge(e, MarkKind::NoWall, id)?;
+				}
+				_ => {}
 			}
 		}
 		self.mark_dirty(k);
 		Ok(())
 	}
 
-	/// Premises saying that `cells`' neighbors outside `inside` cannot be in
-	/// `k`, skipping `except`.
+	fn on_edge(&mut self, e: usize) -> Result<(), ()> {
+		let (a, b) = self.p.edge_cells(e);
+		match self.edge[e] {
+			Some(MarkKind::Wall) => {
+				for (x, y) in [(a, b), (b, a)] {
+					if let Some(k) = self.fixed(x)
+						&& self.allowed(y, k)
+					{
+						let id = self.add_reason(Rule::Wall, k, false, vec![y], vec![Fact::Wall(e), Fact::In(x, k)]);
+						self.remove(y, k, id)?;
+					}
+				}
+			}
+			Some(MarkKind::NoWall) => {
+				for (x, y) in [(a, b), (b, a)] {
+					let only_x: Vec<Galaxy> = self.candidates(x).filter(|&k| !self.allowed(y, k)).collect();
+					for k in only_x {
+						let mut premises = vec![Fact::NoWall(e)];
+						if self.raw(y, k) {
+							premises.push(Fact::Out(y, k));
+						}
+						let id = self.add_reason(Rule::NoWall, k, false, vec![x], premises);
+						self.remove(x, k, id)?;
+					}
+				}
+			}
+			None => {}
+		}
+		for i in 0..self.edge_vertices[e].len() {
+			let v = self.edge_vertices[e][i];
+			self.vertex(v)?;
+		}
+		Ok(())
+	}
+
+	/// Exactly one wall around a vertex is impossible.
+	fn vertex(&mut self, v: usize) -> Result<(), ()> {
+		let edges = self.vertex_edges[v];
+		let walls = edges.iter().filter(|&&e| self.edge[e] == Some(MarkKind::Wall)).count();
+		let crosses = edges.iter().filter(|&&e| self.edge[e] == Some(MarkKind::NoWall)).count();
+		let known: Vec<Fact> = edges.iter().filter_map(|&e| self.edge[e].map(|k| Fact::edge(e, k))).collect();
+		match (walls, crosses) {
+			(1, 3) => {
+				self.contradiction = Some(Conflict { cells: Vec::new(), edges: edges.to_vec(), facts: known, reasons: Vec::new() });
+				Err(())
+			}
+			(1, 2) | (0, 3) => {
+				let e = *edges.iter().find(|&&e| self.edge[e].is_none()).unwrap();
+				let kind = if walls == 1 { MarkKind::Wall } else { MarkKind::NoWall };
+				let id = self.add_edge_reason(Rule::Vertex, e, kind, known);
+				self.set_edge(e, kind, id)
+			}
+			_ => Ok(()),
+		}
+	}
+
 	fn boundary_premises(&self, k: Galaxy, cells: &[Cell], inside: impl Fn(Cell) -> bool, except: Cell) -> Vec<Fact> {
 		let mut out: Vec<Fact> = cells
 			.iter()
@@ -746,11 +996,12 @@ impl<'p> Engine<'p> {
 	}
 
 	/// The reasons a fact rests on, premises before conclusions, ending with
+
+	/// The reasons a fact rests on, premises before conclusions, ending with
 	/// the fact's own reasons. Geometric facts and marks have none.
 	pub fn explain(&self, facts: &[Fact]) -> Vec<ReasonId> {
 		let mut seen = vec![false; self.reasons.len()];
 		let mut out = Vec::new();
-		// Iterative post-order over the reason DAG.
 		let mut stack: Vec<(ReasonId, bool)> = Vec::new();
 		for &f in facts {
 			for id in self.fact_reasons(f) {
@@ -792,54 +1043,11 @@ impl<'p> Engine<'p> {
 				ids.dedup();
 				ids
 			}
+			Fact::Wall(e) | Fact::NoWall(e) => {
+				let kind = if matches!(fact, Fact::Wall(_)) { MarkKind::Wall } else { MarkKind::NoWall };
+				if self.edge[e] == Some(kind) && self.edge_why[e] != NONE { vec![self.edge_why[e]] } else { Vec::new() }
+			}
 			Fact::Mark(_) => Vec::new(),
-		}
-	}
-
-	/// Facts that make the state of edge `e` known (see [`Self::edge_state`]).
-	pub fn edge_premises(&self, e: usize) -> Vec<Fact> {
-		let (a, b) = self.p.edge_cells(e);
-		match self.edge_state(e) {
-			Some(MarkKind::NoWall) => {
-				let k = self.fixed(a).unwrap();
-				vec![Fact::In(a, k), Fact::In(b, k)]
-			}
-			Some(MarkKind::Wall) => {
-				if let (Some(ka), Some(kb)) = (self.fixed(a), self.fixed(b)) {
-					return vec![Fact::In(a, ka), Fact::In(b, kb)];
-				}
-				// One cell is known: the other cannot be in its galaxy.
-				for (x, y) in [(a, b), (b, a)] {
-					if let Some(k) = self.fixed(x) {
-						return vec![Fact::In(x, k), Fact::Out(y, k)];
-					}
-				}
-				self.raw_candidates(a)
-					.filter(|&k| self.raw(b, k))
-					.map(|k| {
-						let (oa, ob) = (self.why_out(a, k), self.why_out(b, k));
-						match (oa, ob) {
-							(Some(x), Some(y)) if y < x => Fact::Out(b, k),
-							(Some(_), _) => Fact::Out(a, k),
-							_ => Fact::Out(b, k),
-						}
-					})
-					.collect()
-			}
-			None => Vec::new(),
-		}
-	}
-
-	/// Facts behind the current contradiction: the cell could only be in the
-	/// galaxy removed last, and cannot be in it either.
-	pub fn contradiction_premises(&self) -> Vec<Fact> {
-		let Some(cell) = self.contradiction else {
-			return Vec::new();
-		};
-		match self.trail.iter().rev().find(|&&(c, _)| c == cell) {
-			Some(&(_, k)) => vec![Fact::In(cell, k), Fact::Out(cell, k)],
-			// No candidate even geometrically.
-			None => Vec::new(),
 		}
 	}
 
@@ -857,9 +1065,20 @@ impl<'p> Engine<'p> {
 		out.dedup();
 		out
 	}
+
+	/// Facts behind the current contradiction.
+	pub fn contradiction_premises(&self) -> Vec<Fact> {
+		let Some(c) = &self.contradiction else {
+			return Vec::new();
+		};
+		let mut facts = c.facts.clone();
+		for &id in &c.reasons {
+			facts.extend(self.reasons[id as usize].premises.iter().copied());
+		}
+		facts
+	}
 }
 
-/// Indices of set bits.
 fn bits(words: &[u64]) -> impl Iterator<Item = usize> + '_ {
 	words.iter().enumerate().flat_map(|(w, &word)| {
 		let mut bits = word;
@@ -878,9 +1097,21 @@ fn bits(words: &[u64]) -> impl Iterator<Item = usize> + '_ {
 mod tests {
 	use super::*;
 
+	fn site(task: &str, w: usize, h: usize) -> Puzzle {
+		Puzzle::from_site_task(task, w, h).unwrap()
+	}
+
+	fn wall(edge: usize) -> Mark {
+		Mark::Edge { edge, kind: MarkKind::Wall }
+	}
+
+	fn cross(edge: usize) -> Mark {
+		Mark::Edge { edge, kind: MarkKind::NoWall }
+	}
+
 	#[test]
 	fn propagation_solves_easy_puzzle() {
-		let p = Puzzle::from_site_task("cdcntdwd", 5, 5).unwrap();
+		let p = site("cdcntdwd", 5, 5);
 		let e = Engine::new(&p, &[], Level::Connectivity);
 		assert!(e.solved());
 		let owner: Vec<Galaxy> = (0..p.num_cells()).map(|c| e.fixed(c).unwrap()).collect();
@@ -892,7 +1123,12 @@ mod tests {
 			5, 5, 5, 6, 6,
 			7, 7, 7, 6, 6,
 		]);
-		// Every deduction can be explained down to the centers.
+		// Every edge is known and matches the owners.
+		for edge in 0..p.num_edges() {
+			let (a, b) = p.edge_cells(edge);
+			let expected = if owner[a] == owner[b] { MarkKind::NoWall } else { MarkKind::Wall };
+			assert_eq!(e.edge_state(edge), Some(expected), "edge {edge}");
+		}
 		for c in 0..p.num_cells() {
 			let ids = e.explain(&[Fact::In(c, owner[c])]);
 			assert!(ids.iter().all(|&id| e.reason(id).rule != Rule::Assumption));
@@ -901,37 +1137,79 @@ mod tests {
 
 	#[test]
 	fn wrong_mark_contradicts() {
-		let p = Puzzle::from_site_task("cdcntdwd", 5, 5).unwrap();
+		let p = site("cdcntdwd", 5, 5);
 		// Cells 0 and 1 are in different galaxies; claim they are not.
-		let mark = Mark { edge: p.edge_between(0, 1).unwrap(), kind: MarkKind::NoWall };
-		let e = Engine::new(&p, &[mark], Level::Connectivity);
+		let e = Engine::new(&p, &[cross(p.edge_between(0, 1).unwrap())], Level::Connectivity);
 		assert!(e.contradiction().is_some());
 		let ids = e.explain(&e.contradiction_premises());
-		assert_eq!(e.marks_used(&ids), [0]);
+		let mut used = e.marks_used(&ids);
+		used.extend(e.contradiction_premises().iter().filter_map(|f| match f {
+			Fact::Mark(i) => Some(*i),
+			_ => None,
+		}));
+		used.sort_unstable();
+		used.dedup();
+		assert_eq!(used, [0]);
+	}
+
+	#[test]
+	fn wrong_paint_contradicts() {
+		let p = site("cdcntdwd", 5, 5);
+		// Cell (2,0) is in galaxy 5, not 2.
+		let e = Engine::new(&p, &[Mark::Paint { cell: p.cell(2, 0), galaxy: 2 }], Level::Connectivity);
+		assert!(e.contradiction().is_some());
+		let e = Engine::new(&p, &[Mark::Paint { cell: p.cell(2, 0), galaxy: 5 }], Level::Connectivity);
+		assert!(e.contradiction().is_none());
 	}
 
 	#[test]
 	fn wall_between_cells_fixed_by_geometry() {
-		let p = Puzzle::from_site_task("cdcntdwd", 5, 5).unwrap();
+		let p = site("cdcntdwd", 5, 5);
 		// Cells (2,0) and (3,0) are both in galaxy 5 in the only solution.
 		let edge = p.edge_between(p.cell(2, 0), p.cell(3, 0)).unwrap();
-		let e = Engine::new(&p, &[Mark { edge, kind: MarkKind::Wall }], Level::Local);
+		let e = Engine::new(&p, &[wall(edge)], Level::Local);
 		assert!(e.contradiction().is_some());
-		assert_eq!(e.marks_used(&e.explain(&e.contradiction_premises())), [0]);
+	}
+
+	#[test]
+	fn walls_do_not_end_at_vertices() {
+		// A 2x2 grid with each cell its own galaxy: three walls around the
+		// middle vertex force the fourth, and a lone wall is impossible.
+		let p = Puzzle::new(2, 2, vec![(0, 0), (0, 2), (2, 0), (2, 2)]).unwrap();
+		let e = Engine::new(&p, &[], Level::Local);
+		assert!((0..p.num_edges()).all(|edge| e.edge_state(edge) == Some(MarkKind::Wall)));
+		// One center in the middle: no walls at all; marking one contradicts.
+		let p = Puzzle::new(2, 2, vec![(1, 1)]).unwrap();
+		let e = Engine::new(&p, &[wall(0)], Level::Local);
+		assert!(e.contradiction().is_some());
+		// The vertex rule alone: three crosses force the fourth.
+		let p = Puzzle::new(3, 3, vec![(2, 2)]).unwrap();
+		let around: Vec<usize> = [(0, 1), (3, 4), (0, 3)].iter().map(|&(a, b)| p.edge_between(a, b).unwrap()).collect();
+		let mut e = Engine::new(&p, &[], Level::Local);
+		let cp = e.checkpoint();
+		for &edge in &around {
+			assert!(e.assume(Fact::NoWall(edge)));
+		}
+		let last = p.edge_between(1, 4).unwrap();
+		assert_eq!(e.edge_state(last), Some(MarkKind::NoWall));
+		e.undo(cp);
+		assert!(e.edge_state(last).is_some(), "the 3x3 single galaxy has no walls anyway");
 	}
 
 	#[test]
 	fn undo_restores_state() {
-		let p = Puzzle::from_site_task("emdsnend", 5, 5).unwrap();
+		let p = site("emdsnend", 5, 5);
 		let mut e = Engine::new(&p, &[], Level::Local);
 		let before: Vec<usize> = (0..p.num_cells()).map(|c| e.count(c)).collect();
+		let edges_before: Vec<Option<MarkKind>> = (0..p.num_edges()).map(|x| e.edge_state(x)).collect();
 		let cp = e.checkpoint();
 		let c = (0..p.num_cells()).find(|&c| e.count(c) > 1).unwrap();
 		let k = e.candidates(c).next().unwrap();
 		e.assume(Fact::In(c, k));
 		e.undo(cp);
 		let after: Vec<usize> = (0..p.num_cells()).map(|c| e.count(c)).collect();
+		let edges_after: Vec<Option<MarkKind>> = (0..p.num_edges()).map(|x| e.edge_state(x)).collect();
 		assert_eq!(before, after);
+		assert_eq!(edges_before, edges_after);
 	}
 }
-

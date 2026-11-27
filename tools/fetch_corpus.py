@@ -1,7 +1,8 @@
 """Fetch random puzzles from puzzle-galaxies.com into a corpus file.
 
 Each output line: label width height task hashedSolution
-Usage: python3 -I fetch_corpus.py OUT [PER_SIZE]
+Usage: python3 -I fetch_corpus.py OUT [PER_SIZE [SIZES]]
+SIZES is a comma-separated list of the site's size numbers (0-10), all by default.
 """
 import re
 import sys
@@ -25,9 +26,12 @@ def fetch(size):
 
 def main():
     out, per_size = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 10
+    wanted = set(map(int, sys.argv[3].split(','))) if len(sys.argv) > 3 else set(range(len(LABELS)))
     seen = set()
     with open(out, 'a') as f:
         for size, label in enumerate(LABELS):
+            if size not in wanted:
+                continue
             # Specials are one puzzle per day/week/month.
             for _ in range(1 if size >= 8 else per_size):
                 w, h, task, hashed = fetch(size)

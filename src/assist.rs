@@ -1,9 +1,10 @@
 //! Help for the player: stepped hints and contradictions in their marks.
 //!
-//! Both work on the propagation engine started from the player's marks.
-//! Rules are applied in levels of increasing difficulty: local rules, then
-//! connectivity, then trials (assume a cell is in a galaxy, derive a
-//! contradiction). Explanations are chains of [`Step`]s.
+//! Both work on the propagation engine started from the player's marks
+//! (walls, crosses and painted cells). Rules are applied in levels of
+//! increasing difficulty: local rules, then connectivity, then trials (assume
+//! a cell is in a galaxy, derive a contradiction). Explanations are chains of
+//! [`Step`]s.
 
 use std::collections::{HashMap, HashSet};
 
@@ -29,9 +30,7 @@ pub enum StepKind {
 	Rule(Rule),
 	/// The cell has a single candidate left.
 	Only,
-	/// The cells of an edge are in different galaxies (`Wall`) or the same one.
-	Edge(MarkKind),
-	/// A cell has no candidate left.
+	/// The facts cannot hold together.
 	Contradiction,
 }
 
@@ -41,26 +40,39 @@ pub struct Step {
 	pub kind: StepKind,
 	/// The galaxy the step is about, if one.
 	pub galaxy: Option<Galaxy>,
-	/// Whether the cells are concluded to be in the galaxy (or out of it).
+	/// Whether the cells are concluded to be in the galaxy (or out of it); for
+	/// an edge, whether it has no wall.
 	pub positive: bool,
-	/// Cells the step concludes about.
+	/// Cells the step concludes about (for an edge: its two cells).
 	pub cells: Vec<Cell>,
+	/// The edges the step concludes about.
+	pub edges: Vec<usize>,
 	/// Cells of the facts the step uses.
 	pub premise_cells: Vec<Cell>,
-	/// Edges of the player's marks the step uses.
-	pub marks: Vec<usize>,
+	/// Edges of the facts the step uses (other than the player's marks).
+	pub premise_edges: Vec<usize>,
+	/// The player's marks the step uses.
+	pub marks: Vec<Mark>,
 	/// For a trial: the chain that follows from the assumption.
 	pub inner: Vec<Step>,
 	/// Indices of the earlier steps that establish the facts this step uses.
 	pub premise_steps: Vec<usize>,
 }
 
-/// A hint: an unmarked edge whose state follows from the marks.
+/// What a hint tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+	/// There is a wall on the edge.
+	Wall(usize),
+	/// The cell is in the galaxy.
+	Paint(Cell, Galaxy),
+}
+
+/// A hint: a fact that follows from the marks.
 #[derive(Clone, Debug)]
 pub struct Hint {
 	pub difficulty: Difficulty,
-	pub edge: usize,
-	pub kind: MarkKind,
+	pub target: Target,
 	/// Cells around the deduction, for "where to look".
 	pub area: Vec<Cell>,
 	pub steps: Vec<Step>,
@@ -71,7 +83,7 @@ pub enum HintOutcome {
 	Hint(Hint),
 	/// Some marks disagree with the solution; fix them first.
 	Errors,
-	/// Every edge is marked correctly (walls; no-wall marks are optional).
+	/// Every wall is marked.
 	Done,
 }
 
@@ -80,14 +92,27 @@ pub enum HintOutcome {
 pub enum ContradictionOutcome {
 	/// The marks agree with the solution.
 	Consistent,
-	/// A minimal set of marks (edges) that cannot hold together, with the
-	/// chain of deductions (empty if only search shows it).
-	Contradiction { marks: Vec<usize>, steps: Vec<Step>, difficulty: Difficulty },
+	/// A minimal set of marks that cannot hold together, with the chain of
+	/// deductions (empty if only search shows it).
+	Contradiction { marks: Vec<Mark>, steps: Vec<Step>, difficulty: Difficulty },
 }
 
 /// Whether a mark disagrees with the solution.
 pub fn is_wrong(p: &Puzzle, solution: &Solution, m: &Mark) -> bool {
-	solution.is_wall(p, m.edge) != (m.kind == MarkKind::Wall)
+	match *m {
+		Mark::Edge { edge, kind } => solution.is_wall(p, edge) != (kind == MarkKind::Wall),
+		Mark::Paint { cell, galaxy } => solution.owner[cell] != galaxy,
+	}
+}
+
+/// Whether the player sees a cell's galaxy without deducing anything: it
+/// touches the center, lies in a closed region, or is painted.
+fn visible(engine: &Engine, cell: Cell, k: Galaxy) -> bool {
+	if engine.center_cells(k).contains(&cell) {
+		return true;
+	}
+	let ids = engine.fact_reasons(Fact::In(cell, k));
+	!ids.is_empty() && ids.iter().all(|&id| matches!(engine.reason(id).rule, Rule::Center | Rule::Region | Rule::Mark))
 }
 
 /// Finds the easiest hint for the player's marks.
@@ -95,12 +120,25 @@ pub fn hint(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> HintOutcome {
 	if marks.iter().any(|m| is_wrong(p, solution, m)) {
 		return HintOutcome::Errors;
 	}
-	let marked: HashSet<usize> = marks.iter().map(|m| m.edge).collect();
-	let open: Vec<usize> = (0..p.num_edges()).filter(|e| !marked.contains(e)).collect();
-	let unmarked_walls = open.iter().any(|&e| solution.is_wall(p, e));
-	if !unmarked_walls {
+	let walled: HashSet<usize> = marks
+		.iter()
+		.filter_map(|m| match *m {
+			Mark::Edge { edge, kind: MarkKind::Wall } => Some(edge),
+			_ => None,
+		})
+		.collect();
+	let open_walls: Vec<usize> = (0..p.num_edges()).filter(|&e| solution.is_wall(p, e) && !walled.contains(&e)).collect();
+	if open_walls.is_empty() {
 		return HintOutcome::Done;
 	}
+	let painted: HashSet<Cell> = marks
+		.iter()
+		.filter_map(|m| match *m {
+			Mark::Paint { cell, .. } => Some(cell),
+			_ => None,
+		})
+		.collect();
+	let open_cells: Vec<Cell> = (0..p.num_cells()).filter(|c| !painted.contains(c)).collect();
 	let mut engine = Engine::new(p, marks, Level::Local);
 	let mut trials = Trials::default();
 	for difficulty in [Difficulty::Local, Difficulty::Connectivity, Difficulty::Trial] {
@@ -110,7 +148,7 @@ pub fn hint(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> HintOutcome {
 				engine.set_level(Level::Connectivity);
 			}
 			_ => {
-				let found = trials.run(&mut engine, |e| open.iter().any(|&edge| e.edge_state(edge).is_some()));
+				let found = trials.run(&mut engine, |e| !targets(e, &open_walls, &open_cells).is_empty());
 				if !found {
 					break;
 				}
@@ -120,72 +158,72 @@ pub fn hint(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> HintOutcome {
 			// Cannot happen with correct marks; fall back to the solution.
 			break;
 		}
-		if let Some(h) = best_edge(&engine, &open, &trials, difficulty, solution) {
+		if let Some(h) = best_target(&engine, &open_walls, &open_cells, &trials, difficulty) {
 			return HintOutcome::Hint(h);
 		}
 	}
 	// Prefer walls next to the player's marks, then any wall.
-	let e = open
-		.iter()
-		.copied()
-		.filter(|&e| solution.is_wall(p, e))
-		.min_by_key(|&e| {
-			let (a, b) = p.edge_cells(e);
-			let near = marks.iter().any(|m| {
-				let (x, y) = p.edge_cells(m.edge);
+	let touches = |e: usize| {
+		let (a, b) = p.edge_cells(e);
+		marks.iter().any(|m| match *m {
+			Mark::Edge { edge, .. } => {
+				let (x, y) = p.edge_cells(edge);
 				[x, y].iter().any(|&c| c == a || c == b)
-			});
-			(!near, e)
+			}
+			Mark::Paint { cell, .. } => cell == a || cell == b,
 		})
-		.unwrap();
+	};
+	let e = open_walls.iter().copied().min_by_key(|&e| (!touches(e), e)).unwrap();
 	let (a, b) = p.edge_cells(e);
-	HintOutcome::Hint(Hint {
-		difficulty: Difficulty::Search,
-		edge: e,
-		kind: MarkKind::Wall,
-		area: area(p, &[a, b]),
-		steps: Vec::new(),
-	})
+	HintOutcome::Hint(Hint { difficulty: Difficulty::Search, target: Target::Wall(e), area: area(p, &[a, b]), steps: Vec::new() })
 }
 
-/// The open edge with a known state and the cheapest explanation.
-fn best_edge(engine: &Engine, open: &[usize], trials: &Trials, difficulty: Difficulty, solution: &Solution) -> Option<Hint> {
+/// Hint targets the engine has established: unmarked walls, then cells whose
+/// galaxy is known but not visible.
+fn targets(engine: &Engine, open_walls: &[usize], open_cells: &[Cell]) -> Vec<(Target, Fact)> {
+	let mut out: Vec<(Target, Fact)> = open_walls
+		.iter()
+		.filter(|&&e| engine.edge_state(e) == Some(MarkKind::Wall))
+		.map(|&e| (Target::Wall(e), Fact::Wall(e)))
+		.collect();
+	for &c in open_cells {
+		if let Some(k) = engine.fixed(c)
+			&& !visible(engine, c, k)
+		{
+			out.push((Target::Paint(c, k), Fact::In(c, k)));
+		}
+	}
+	out
+}
+
+/// The target with the cheapest explanation (walls first on ties).
+fn best_target(engine: &Engine, open_walls: &[usize], open_cells: &[Cell], trials: &Trials, difficulty: Difficulty) -> Option<Hint> {
 	let p = engine.puzzle();
-	let mut best: Option<(u32, usize, Vec<Step>)> = None;
-	for &e in open {
-		let Some(kind) = engine.edge_state(e) else {
-			continue;
-		};
-		debug_assert_eq!(kind == MarkKind::Wall, solution.is_wall(p, e));
-		let premises = engine.edge_premises(e);
+	let mut best: Option<(u32, Target, Vec<Step>)> = None;
+	for (target, fact) in targets(engine, open_walls, open_cells) {
 		let mut chain = Chain::new(engine, trials, None);
 		if let Some((c, _, _)) = &best {
 			chain.limit = c.saturating_sub(1);
 		}
-		for &f in &premises {
-			chain.fact(f);
-		}
+		chain.fact(fact);
 		let cost = chain.cost;
 		if chain.over() || best.as_ref().is_some_and(|(c, _, _)| *c <= cost) {
 			continue;
 		}
-		let (a, b) = p.edge_cells(e);
-		chain.terminal(StepKind::Edge(kind), kind == MarkKind::NoWall, vec![a, b], &premises);
-		best = Some((cost, e, chain.steps));
+		best = Some((cost, target, chain.steps));
 	}
-	let (_, e, steps) = best?;
-	let (a, b) = p.edge_cells(e);
-	let mut focus = vec![a, b];
+	let (_, target, steps) = best?;
+	let mut focus = match target {
+		Target::Wall(e) => {
+			let (a, b) = p.edge_cells(e);
+			vec![a, b]
+		}
+		Target::Paint(c, _) => vec![c],
+	};
 	for s in steps.iter().rev().take(3) {
 		focus.extend(&s.cells);
 	}
-	Some(Hint {
-		difficulty,
-		edge: e,
-		kind: engine.edge_state(e).unwrap(),
-		area: area(p, &focus),
-		steps,
-	})
+	Some(Hint { difficulty, target, area: area(p, &focus), steps })
 }
 
 /// The bounding box of `cells`, grown by one cell, as a list of cells.
@@ -201,18 +239,23 @@ fn area(p: &Puzzle, cells: &[Cell]) -> Vec<Cell> {
 
 /// How hard a puzzle is: the hardest level of rules needed to solve it.
 pub fn rate(p: &Puzzle) -> Difficulty {
+	rate_detail(p).0
+}
+
+/// [`rate`] and the number of trials needed (0 below [`Difficulty::Trial`]).
+pub fn rate_detail(p: &Puzzle) -> (Difficulty, usize) {
 	let mut engine = Engine::new(p, &[], Level::Local);
 	if engine.solved() {
-		return Difficulty::Local;
+		return (Difficulty::Local, 0);
 	}
 	engine.set_level(Level::Connectivity);
 	if engine.solved() {
-		return Difficulty::Connectivity;
+		return (Difficulty::Connectivity, 0);
 	}
-	if engine.contradiction().is_none() && Trials::default().run(&mut engine, |e| e.solved()) {
-		return Difficulty::Trial;
-	}
-	Difficulty::Search
+	let mut trials = Trials::default();
+	let solved = engine.contradiction().is_none() && trials.run(&mut engine, |e| e.solved());
+	let count = trials.inner.len();
+	if solved { (Difficulty::Trial, count) } else { (Difficulty::Search, count) }
 }
 
 /// Finds a contradiction in the marks: a minimal set of marks that cannot
@@ -240,20 +283,12 @@ pub fn contradiction(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> Contrad
 			}
 		}
 		let (steps, _) = explain_refutation(p, &set, difficulty).expect("the set was refuted");
-		return ContradictionOutcome::Contradiction {
-			marks: set.iter().map(|m| m.edge).collect(),
-			steps,
-			difficulty,
-		};
+		return ContradictionOutcome::Contradiction { marks: set, steps, difficulty };
 	}
 	// The solution is unique, so any wrong mark alone has no solution; the
 	// rules just cannot show it in a short chain.
 	let wrong = marks.iter().rev().find(|m| is_wrong(p, solution, m)).unwrap();
-	ContradictionOutcome::Contradiction {
-		marks: vec![wrong.edge],
-		steps: Vec::new(),
-		difficulty: Difficulty::Search,
-	}
+	ContradictionOutcome::Contradiction { marks: vec![*wrong], steps: Vec::new(), difficulty: Difficulty::Search }
 }
 
 /// If the rules up to `difficulty` refute `marks`, the indices of the marks
@@ -268,14 +303,10 @@ fn explain_refutation(p: &Puzzle, marks: &[Mark], difficulty: Difficulty) -> Opt
 	if engine.contradiction().is_none() && difficulty >= Difficulty::Trial {
 		trials.run(&mut engine, |_| false);
 	}
-	let cell = engine.contradiction()?;
+	engine.contradiction()?;
 	let mut chain = Chain::new(&engine, &trials, None);
-	let premises = engine.contradiction_premises();
-	for &f in &premises {
-		chain.fact(f);
-	}
-	chain.terminal(StepKind::Contradiction, false, vec![cell], &premises);
-	let mut used: Vec<usize> = chain.marks.into_iter().collect();
+	chain.conflict();
+	let mut used: Vec<usize> = chain.marks.iter().copied().collect();
 	used.sort_unstable();
 	Some((chain.steps, used))
 }
@@ -321,12 +352,7 @@ impl Trials {
 					}
 					// The assumption failed: collect the chain and its outer premises.
 					let mut chain = Chain::new(engine, self, Some(reasons_before));
-					let contradiction = engine.contradiction_premises();
-					for &f in &contradiction {
-						chain.fact(f);
-					}
-					let cell = engine.contradiction().unwrap();
-					chain.terminal(StepKind::Contradiction, false, vec![cell], &contradiction);
+					chain.conflict();
 					let premises: Vec<Fact> = chain.outer.clone();
 					let marks: Vec<usize> = chain.marks.iter().copied().collect();
 					let steps = chain.steps;
@@ -356,9 +382,11 @@ struct Chain<'a, 'p> {
 	seen: HashSet<ReasonId>,
 	only_seen: HashSet<(Cell, Galaxy)>,
 	steps: Vec<Step>,
-	/// The step establishing each fact.
+	/// The step establishing each fact, and the step of each reason.
 	step_of: HashMap<Fact, usize>,
+	step_of_reason: HashMap<ReasonId, usize>,
 	outer: Vec<Fact>,
+	/// Indices of the marks used.
 	marks: HashSet<usize>,
 	cost: u32,
 	/// Stop expanding once the cost exceeds this.
@@ -375,6 +403,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 			only_seen: HashSet::new(),
 			steps: Vec::new(),
 			step_of: HashMap::new(),
+			step_of_reason: HashMap::new(),
 			outer: Vec::new(),
 			marks: HashSet::new(),
 			cost: 0,
@@ -384,6 +413,31 @@ impl<'a, 'p> Chain<'a, 'p> {
 
 	fn over(&self) -> bool {
 		self.cost > self.limit
+	}
+
+	fn is_outer(&self, id: ReasonId) -> bool {
+		self.cut.is_some_and(|cut| id < cut)
+	}
+
+	fn add_outer(&mut self, f: Fact) {
+		if !self.outer.contains(&f) {
+			self.outer.push(f);
+		}
+	}
+
+	/// The mark behind a fact, if the fact is just the player's mark.
+	fn mark_of(&self, f: Fact) -> Option<usize> {
+		if let Fact::Mark(i) = f {
+			return Some(i);
+		}
+		let ids = self.engine.fact_reasons(f);
+		match ids[..] {
+			[id] if self.engine.reason(id).rule == Rule::Mark => match self.engine.reason(id).premises.first() {
+				Some(Fact::Mark(i)) => Some(*i),
+				_ => None,
+			},
+			_ => None,
+		}
 	}
 
 	/// Steps establishing `facts`, without repeats.
@@ -399,23 +453,44 @@ impl<'a, 'p> Chain<'a, 'p> {
 		out
 	}
 
-	/// Adds a final step (an edge or a contradiction) using `premises`.
-	fn terminal(&mut self, kind: StepKind, positive: bool, cells: Vec<Cell>, premises: &[Fact]) {
-		let premise_steps = self.premise_steps(premises);
+	/// Explains the engine's contradiction, ending with a contradiction step.
+	fn conflict(&mut self) {
+		let Some(c) = self.engine.contradiction().cloned() else {
+			return;
+		};
+		for &f in &c.facts {
+			self.fact(f);
+		}
+		for &id in &c.reasons {
+			self.reason(id);
+		}
+		let mut premise_steps = self.premise_steps(&c.facts);
+		for id in &c.reasons {
+			if let Some(&i) = self.step_of_reason.get(id)
+				&& !premise_steps.contains(&i)
+			{
+				premise_steps.push(i);
+			}
+		}
+		let mut marks = Vec::new();
+		for &f in &c.facts {
+			if let Some(i) = self.mark_of(f) {
+				self.marks.insert(i);
+				marks.push(self.engine.marks()[i]);
+			}
+		}
 		self.steps.push(Step {
-			kind,
+			kind: StepKind::Contradiction,
 			galaxy: None,
-			positive,
-			cells,
+			positive: false,
+			cells: c.cells,
+			edges: c.edges,
 			premise_cells: Vec::new(),
-			marks: Vec::new(),
+			premise_edges: Vec::new(),
+			marks,
 			inner: Vec::new(),
 			premise_steps,
 		});
-	}
-
-	fn is_outer(&self, id: ReasonId) -> bool {
-		self.cut.is_some_and(|cut| id < cut)
 	}
 
 	fn fact(&mut self, f: Fact) {
@@ -426,12 +501,10 @@ impl<'a, 'p> Chain<'a, 'p> {
 			Fact::Mark(i) => {
 				self.marks.insert(i);
 			}
-			Fact::Out(c, k) => {
-				if let Some(id) = self.engine.why_out(c, k) {
+			Fact::Out(..) | Fact::Wall(_) | Fact::NoWall(_) => {
+				for id in self.engine.fact_reasons(f) {
 					if self.is_outer(id) {
-						if !self.outer.contains(&f) {
-							self.outer.push(f);
-						}
+						self.add_outer(f);
 					} else {
 						self.reason(id);
 					}
@@ -441,11 +514,9 @@ impl<'a, 'p> Chain<'a, 'p> {
 				let ids = self.engine.fact_reasons(f);
 				if let [id] = ids[..] {
 					let r = self.engine.reason(id);
-					if r.positive && r.galaxy == k && r.cells.contains(&c) {
+					if r.positive && r.galaxy == Some(k) && r.cells.contains(&c) {
 						if self.is_outer(id) {
-							if !self.outer.contains(&f) {
-								self.outer.push(f);
-							}
+							self.add_outer(f);
 						} else {
 							self.reason(id);
 						}
@@ -456,17 +527,15 @@ impl<'a, 'p> Chain<'a, 'p> {
 					return;
 				}
 				if ids.iter().all(|&id| self.is_outer(id)) && !ids.is_empty() {
-					if !self.outer.contains(&f) {
-						self.outer.push(f);
-					}
+					self.add_outer(f);
 					return;
 				}
-				for j in self.engine.raw_candidates(c).filter(|&j| j != k).collect::<Vec<_>>() {
-					self.fact(Fact::Out(c, j));
+				let outs: Vec<Fact> = self.engine.raw_candidates(c).filter(|&j| j != k).map(|j| Fact::Out(c, j)).collect();
+				for &o in &outs {
+					self.fact(o);
 				}
 				self.only_seen.insert((c, k));
 				self.cost += 1;
-				let outs: Vec<Fact> = self.engine.raw_candidates(c).filter(|&j| j != k).map(|j| Fact::Out(c, j)).collect();
 				let premise_steps = self.premise_steps(&outs);
 				self.step_of.insert(f, self.steps.len());
 				self.steps.push(Step {
@@ -474,7 +543,9 @@ impl<'a, 'p> Chain<'a, 'p> {
 					galaxy: Some(k),
 					positive: true,
 					cells: vec![c],
+					edges: Vec::new(),
 					premise_cells: Vec::new(),
+					premise_edges: Vec::new(),
 					marks: Vec::new(),
 					inner: Vec::new(),
 					premise_steps,
@@ -488,19 +559,35 @@ impl<'a, 'p> Chain<'a, 'p> {
 			return;
 		}
 		let r = self.engine.reason(id).clone();
-		if r.rule == Rule::Center {
+		match r.rule {
 			// Visible on the board: not worth a step.
-			return;
+			Rule::Center => return,
+			Rule::Mark => {
+				for f in &r.premises {
+					if let Fact::Mark(i) = f {
+						self.marks.insert(*i);
+					}
+				}
+				return;
+			}
+			_ => {}
 		}
 		for &f in &r.premises {
 			self.fact(f);
 		}
 		let mut premise_cells = Vec::new();
+		let mut premise_edges = Vec::new();
 		let mut marks = Vec::new();
-		for f in &r.premises {
-			match *f {
+		for &f in &r.premises {
+			if let Some(i) = self.mark_of(f) {
+				self.marks.insert(i);
+				marks.push(self.engine.marks()[i]);
+				continue;
+			}
+			match f {
 				Fact::Out(c, _) | Fact::In(c, _) => premise_cells.push(c),
-				Fact::Mark(i) => marks.push(self.engine.marks()[i].edge),
+				Fact::Wall(e) | Fact::NoWall(e) => premise_edges.push(e),
+				Fact::Mark(_) => {}
 			}
 		}
 		let mut inner = Vec::new();
@@ -515,22 +602,28 @@ impl<'a, 'p> Chain<'a, 'p> {
 		self.cost += r.rule.weight();
 		let premise_steps = self.premise_steps(&r.premises);
 		let index = self.steps.len();
-		for &c in &r.cells {
-			let f = if r.positive { Fact::In(c, r.galaxy) } else { Fact::Out(c, r.galaxy) };
+		self.step_of_reason.insert(id, index);
+		for f in r.conclusions() {
 			self.step_of.insert(f, index);
-			if r.positive {
-				// A positive deduction also rules the other galaxies out.
-				for j in self.engine.raw_candidates(c).filter(|&j| j != r.galaxy) {
+		}
+		if r.positive
+			&& let Some(k) = r.galaxy
+		{
+			// A positive deduction also rules the other galaxies out.
+			for &c in &r.cells {
+				for j in self.engine.raw_candidates(c).filter(|&j| j != k) {
 					self.step_of.entry(Fact::Out(c, j)).or_insert(index);
 				}
 			}
 		}
 		self.steps.push(Step {
 			kind: StepKind::Rule(r.rule),
-			galaxy: Some(r.galaxy),
+			galaxy: r.galaxy,
 			positive: r.positive,
 			cells: r.cells,
+			edges: r.edge.into_iter().collect(),
 			premise_cells,
+			premise_edges,
 			marks,
 			inner,
 			premise_steps,
@@ -549,18 +642,28 @@ mod tests {
 		(p, s)
 	}
 
-	/// Marks every edge by following hints; each hint must be correct.
+	/// Plays by hints; each hint must be right and must not be a visible fact.
 	fn play_with_hints(task: &str, w: usize, h: usize) -> Vec<Difficulty> {
 		let (p, s) = site(task, w, h);
-		let mut marks = Vec::new();
+		let mut marks: Vec<Mark> = Vec::new();
 		let mut levels = Vec::new();
 		loop {
 			match hint(&p, &s, &marks) {
 				HintOutcome::Hint(h) => {
-					assert_eq!(h.kind == MarkKind::Wall, s.is_wall(&p, h.edge), "wrong hint");
-					assert!(!marks.iter().any(|m: &Mark| m.edge == h.edge));
+					let mark = match h.target {
+						Target::Wall(e) => {
+							assert!(s.is_wall(&p, e), "wrong wall hint");
+							Mark::Edge { edge: e, kind: MarkKind::Wall }
+						}
+						Target::Paint(c, k) => {
+							assert_eq!(s.owner[c], k, "wrong paint hint");
+							assert!(!p.center_cells(k).contains(&c), "hint about a center cell");
+							Mark::Paint { cell: c, galaxy: k }
+						}
+					};
+					assert!(!marks.contains(&mark));
 					levels.push(h.difficulty);
-					marks.push(Mark { edge: h.edge, kind: h.kind });
+					marks.push(mark);
 				}
 				HintOutcome::Done => return levels,
 				HintOutcome::Errors => panic!("errors without wrong marks"),
@@ -584,15 +687,21 @@ mod tests {
 	fn finds_minimal_contradiction() {
 		let (p, s) = site("cdcntdwd", 5, 5);
 		// Right marks plus one wrong: no wall between cells 0 and 1.
-		let wrong = Mark { edge: p.edge_between(0, 1).unwrap(), kind: MarkKind::NoWall };
-		let right = Mark { edge: p.edge_between(0, 5).unwrap(), kind: MarkKind::NoWall };
+		let wrong = Mark::Edge { edge: p.edge_between(0, 1).unwrap(), kind: MarkKind::NoWall };
+		let right = Mark::Edge { edge: p.edge_between(0, 5).unwrap(), kind: MarkKind::NoWall };
 		match contradiction(&p, &s, &[right, wrong]) {
 			ContradictionOutcome::Contradiction { marks, steps, .. } => {
-				assert_eq!(marks, [wrong.edge]);
+				assert_eq!(marks, [wrong]);
 				assert_eq!(steps.last().unwrap().kind, StepKind::Contradiction);
 			}
 			ContradictionOutcome::Consistent => panic!("missed the contradiction"),
 		}
 		assert!(matches!(contradiction(&p, &s, &[right]), ContradictionOutcome::Consistent));
+		// A wrong paint.
+		let paint = Mark::Paint { cell: p.cell(2, 0), galaxy: 2 };
+		match contradiction(&p, &s, &[right, paint]) {
+			ContradictionOutcome::Contradiction { marks, .. } => assert_eq!(marks, [paint]),
+			ContradictionOutcome::Consistent => panic!("missed the wrong paint"),
+		}
 	}
 }

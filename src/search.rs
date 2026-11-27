@@ -31,9 +31,12 @@ pub fn search(engine: &mut Engine, limit: usize, found: &mut Found) {
 	// Branch on a cell with the fewest candidates.
 	let Some(cell) = (0..p.num_cells()).filter(|&c| engine.count(c) > 1).min_by_key(|&c| engine.count(c)) else {
 		let owner: Vec<Galaxy> = (0..p.num_cells()).map(|c| engine.fixed(c).unwrap()).collect();
-		let agrees = engine.marks().iter().all(|m| {
-			let (a, b) = p.edge_cells(m.edge);
-			(owner[a] != owner[b]) == (m.kind == MarkKind::Wall)
+		let agrees = engine.marks().iter().all(|m| match *m {
+			Mark::Edge { edge, kind } => {
+				let (a, b) = p.edge_cells(edge);
+				(owner[a] != owner[b]) == (kind == MarkKind::Wall)
+			}
+			Mark::Paint { cell, galaxy } => owner[cell] == galaxy,
 		});
 		debug_assert!(agrees, "propagation missed a mark");
 		if agrees {

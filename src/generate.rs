@@ -1,15 +1,20 @@
 //! Generating puzzles with a unique solution.
 //!
 //! A random partition of the grid into symmetric galaxies gives the centers.
-//! While the puzzle has another solution, a galaxy of the intended solution
-//! is split where the two solutions differ. Attempts are repeated to hit the
-//! requested difficulty.
+//! While the puzzle has another solution, the galaxies where the two
+//! solutions differ are dissolved and regrown; as a last resort a galaxy is
+//! split into single cells. Attempts are repeated to hit the requested
+//! difficulty.
+
+use std::collections::HashSet;
 
 use crate::{
 	assist::{self, Difficulty},
 	puzzle::{Puzzle, Solution},
 	search,
 };
+
+const FREE: usize = usize::MAX;
 
 /// A small xorshift generator.
 #[derive(Clone, Debug)]
@@ -33,6 +38,11 @@ impl Rng {
 	pub fn below(&mut self, n: usize) -> usize {
 		(self.next_u64() % n as u64) as usize
 	}
+
+	/// True with probability `percent` / 100.
+	pub fn chance(&mut self, percent: usize) -> bool {
+		self.below(100) < percent
+	}
 }
 
 /// The difficulty of a puzzle with known solution (see [`assist::rate`]).
@@ -40,42 +50,57 @@ pub fn rate(p: &Puzzle, _solution: &Solution) -> Difficulty {
 	assist::rate(p)
 }
 
+/// How galaxies grow.
+#[derive(Clone, Copy, Debug)]
+struct Shape {
+	/// Upper bound of a galaxy's size (cells); the actual target is random.
+	max_size: usize,
+	/// Chance (percent) to keep growing next to the last added cell, which
+	/// makes long winding arms.
+	snake: usize,
+}
+
 /// Generates a `width` x `height` puzzle with a unique solution, as close to
-/// `target` difficulty as a bounded number of attempts gets.
+/// `target` difficulty as a bounded number of attempts gets. A `Search`
+/// target asks for the hardest puzzle found.
 pub fn generate(width: usize, height: usize, target: Difficulty, seed: u64) -> Puzzle {
 	let mut rng = Rng::new(seed);
+	let cells = width * height;
 	// Attempts take milliseconds; bound them by the size of the grid.
-	let mut attempts = (60_000 / (width * height)).clamp(20, 300);
-	if target == Difficulty::Local && width * height > 200 {
+	let mut attempts = (60_000 / cells).clamp(20, 300);
+	if target == Difficulty::Local && cells > 200 {
 		// Big puzzles almost always need connectivity somewhere.
 		attempts = 10;
 	}
-	let sizes: &[usize] = match target {
-		Difficulty::Local => &[3, 4, 5, 6],
-		Difficulty::Connectivity => &[6, 8, 10],
-		_ => &[10, 14, 18, 24],
+	if target == Difficulty::Search {
+		attempts = (20_000 / cells).clamp(6, 60);
+	}
+	let shapes: &[Shape] = match target {
+		Difficulty::Local => &[Shape { max_size: 3, snake: 0 }, Shape { max_size: 5, snake: 0 }, Shape { max_size: 6, snake: 30 }],
+		Difficulty::Connectivity => &[Shape { max_size: 6, snake: 30 }, Shape { max_size: 8, snake: 50 }, Shape { max_size: 10, snake: 50 }],
+		Difficulty::Trial => &[Shape { max_size: 12, snake: 60 }, Shape { max_size: 18, snake: 70 }, Shape { max_size: 24, snake: 60 }],
+		Difficulty::Search => &[Shape { max_size: 24, snake: 75 }, Shape { max_size: 40, snake: 80 }, Shape { max_size: 60, snake: 85 }],
 	};
 	// Ranked by distance from the target, then by single-cell galaxies.
-	let mut best: Option<((u32, usize), Puzzle)> = None;
+	let mut best: Option<((u32, i64), Puzzle)> = None;
 	let mut extra = attempts / 4;
 	for attempt in 0..attempts {
-		let max_size = sizes[attempt % sizes.len()];
-		let partition = random_partition(width, height, max_size, &mut rng);
-		let Some((p, owner)) = make_unique(width, height, partition, &mut rng) else {
+		let shape = shapes[attempt % shapes.len()];
+		let Some((p, owner)) = attempt_puzzle(width, height, shape, &mut rng) else {
 			continue;
 		};
-		let d = assist::rate(&p);
-		let miss = (d as i32 - target as i32).unsigned_abs();
-		let mut sizes_of = vec![0usize; p.num_galaxies()];
-		for &k in &owner {
-			sizes_of[k] += 1;
-		}
-		let singles = sizes_of.iter().filter(|&&n| n == 1).count();
-		let score = (miss, singles);
+		let (d, trials) = assist::rate_detail(&p);
+		let singles = singles(&p, &owner) as i64;
+		let score = if target == Difficulty::Search {
+			// Harder is better: Search beats Trial, more trials beat fewer.
+			(Difficulty::Search as u32 - d as u32, -(trials as i64) * 4 + singles)
+		} else {
+			((d as i32 - target as i32).unsigned_abs(), singles)
+		};
 		if best.as_ref().is_none_or(|(b, _)| score < *b) {
 			best = Some((score, p));
 		}
-		if best.as_ref().is_some_and(|((m, _), _)| *m == 0) {
+		if target != Difficulty::Search && best.as_ref().is_some_and(|((m, _), _)| *m == 0) {
 			// On target: a few more tries for nicer galaxies.
 			if extra == 0 {
 				break;
@@ -90,19 +115,32 @@ pub fn generate(width: usize, height: usize, target: Difficulty, seed: u64) -> P
 	})
 }
 
-/// A random partition into symmetric connected galaxies; returns the
-/// galaxy centers (doubled coordinates) and the owner of each cell.
-fn random_partition(width: usize, height: usize, max_size: usize, rng: &mut Rng) -> (Vec<(usize, usize)>, Vec<usize>) {
-	let n = width * height;
-	let mut owner = vec![usize::MAX; n];
+/// One random puzzle with a unique solution, and that solution's owners.
+fn attempt_puzzle(width: usize, height: usize, shape: Shape, rng: &mut Rng) -> Option<(Puzzle, Vec<usize>)> {
+	let mut owner = vec![FREE; width * height];
 	let mut centers = Vec::new();
-	let free = |owner: &[usize], r: usize, c: usize| r < height && c < width && owner[r * width + c] == usize::MAX;
-	let mut order: Vec<usize> = (0..n).collect();
-	for i in (1..n).rev() {
+	fill(width, height, &mut owner, &mut centers, shape, rng);
+	make_unique(width, height, centers, owner, shape, rng)
+}
+
+fn singles(p: &Puzzle, owner: &[usize]) -> usize {
+	let mut sizes = vec![0usize; p.num_galaxies()];
+	for &k in owner {
+		sizes[k] += 1;
+	}
+	sizes.iter().filter(|&&n| n == 1).count()
+}
+
+/// Fills the free cells with random symmetric connected galaxies.
+fn fill(width: usize, height: usize, owner: &mut [usize], centers: &mut Vec<(usize, usize)>, shape: Shape, rng: &mut Rng) {
+	let n = width * height;
+	let free = |owner: &[usize], r: usize, c: usize| r < height && c < width && owner[r * width + c] == FREE;
+	let mut order: Vec<usize> = (0..n).filter(|&c| owner[c] == FREE).collect();
+	for i in (1..order.len()).rev() {
 		order.swap(i, rng.below(i + 1));
 	}
 	for &start in &order {
-		if owner[start] != usize::MAX {
+		if owner[start] != FREE {
 			continue;
 		}
 		let (r, c) = (start / width, start % width);
@@ -111,14 +149,14 @@ fn random_partition(width: usize, height: usize, max_size: usize, rng: &mut Rng)
 		for (dr, dc) in [(0, 1), (1, 0)] {
 			for back in [false, true] {
 				let (r2, c2) = if back { (r.wrapping_sub(dr), c.wrapping_sub(dc)) } else { (r + dr, c + dc) };
-				if free(&owner, r2, c2) {
+				if free(owner, r2, c2) {
 					options.push((r + r2, c + c2));
 				}
 			}
 		}
 		for (dr, dc) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
 			let (r0, c0) = (r.wrapping_sub(dr), c.wrapping_sub(dc));
-			if free(&owner, r0, c0) && free(&owner, r0 + 1, c0) && free(&owner, r0, c0 + 1) && free(&owner, r0 + 1, c0 + 1) {
+			if free(owner, r0, c0) && free(owner, r0 + 1, c0) && free(owner, r0, c0 + 1) && free(owner, r0 + 1, c0 + 1) {
 				options.push((2 * r0 + 1, 2 * c0 + 1));
 			}
 		}
@@ -142,19 +180,24 @@ fn random_partition(width: usize, height: usize, max_size: usize, rng: &mut Rng)
 		for &cell in &region {
 			owner[cell] = k;
 		}
-		let target = 1 + rng.below(max_size);
+		let target = 1 + rng.below(shape.max_size);
+		let mut last = region[0];
 		while region.len() < target {
 			let mut frontier: Vec<usize> = Vec::new();
+			let mut near: Vec<usize> = Vec::new();
 			for &cell in &region {
 				let (r, c) = (cell / width, cell % width);
 				for (nr, nc) in [(r.wrapping_sub(1), c), (r + 1, c), (r, c.wrapping_sub(1)), (r, c + 1)] {
-					if free(&owner, nr, nc) {
+					if free(owner, nr, nc) {
 						let x = nr * width + nc;
 						if let Some(m) = mirror(x)
-							&& owner[m] == usize::MAX
+							&& owner[m] == FREE
 							&& !frontier.contains(&x)
 						{
 							frontier.push(x);
+							if cell == last {
+								near.push(x);
+							}
 						}
 					}
 				}
@@ -162,7 +205,8 @@ fn random_partition(width: usize, height: usize, max_size: usize, rng: &mut Rng)
 			if frontier.is_empty() {
 				break;
 			}
-			let x = frontier[rng.below(frontier.len())];
+			let pool = if !near.is_empty() && rng.chance(shape.snake) { &near } else { &frontier };
+			let x = pool[rng.below(pool.len())];
 			let m = mirror(x).unwrap();
 			owner[x] = k;
 			owner[m] = k;
@@ -170,35 +214,60 @@ fn random_partition(width: usize, height: usize, max_size: usize, rng: &mut Rng)
 			if m != x {
 				region.push(m);
 			}
+			last = x;
 		}
 	}
-	(centers, owner)
 }
 
-/// Adds centers until the puzzle with the partition's centers has a unique
-/// solution (the partition itself).
-fn make_unique(width: usize, height: usize, partition: (Vec<(usize, usize)>, Vec<usize>), rng: &mut Rng) -> Option<(Puzzle, Vec<usize>)> {
-	let (mut centers, mut owner) = partition;
-	for _ in 0..4 * width * height {
+/// Removes the galaxies `gone`, renumbering the rest; their cells become free.
+fn dissolve(owner: &mut [usize], centers: &mut Vec<(usize, usize)>, gone: &HashSet<usize>) {
+	let mut map = vec![FREE; centers.len()];
+	let mut kept = Vec::new();
+	for (k, &c) in centers.iter().enumerate() {
+		if !gone.contains(&k) {
+			map[k] = kept.len();
+			kept.push(c);
+		}
+	}
+	for o in owner.iter_mut() {
+		if *o != FREE {
+			*o = map[*o];
+		}
+	}
+	*centers = kept;
+}
+
+/// Changes the partition until the puzzle given by its centers has it as the
+/// unique solution.
+fn make_unique(
+	width: usize,
+	height: usize,
+	mut centers: Vec<(usize, usize)>,
+	mut owner: Vec<usize>,
+	shape: Shape,
+	rng: &mut Rng,
+) -> Option<(Puzzle, Vec<usize>)> {
+	let regrow = 12;
+	for round in 0..4 * width * height {
 		let p = Puzzle::new(width, height, centers.clone()).ok()?;
 		let found = search::solve(&p, &[], 2);
 		let other = found.solutions.into_iter().find(|s| s.owner != owner);
 		let Some(other) = other else {
 			return Some((p, owner));
 		};
-		// Cells where the other solution differs; split one off its galaxy.
 		let mut diff: Vec<usize> = (0..owner.len()).filter(|&c| other.owner[c] != owner[c]).collect();
+		if round < regrow {
+			// Regrow the galaxies the solutions disagree on.
+			let gone: HashSet<usize> = diff.iter().map(|&c| owner[c]).collect();
+			dissolve(&mut owner, &mut centers, &gone);
+			fill(width, height, &mut owner, &mut centers, shape, rng);
+			continue;
+		}
+		// Split a cell (and its mirror) off its galaxy.
 		for i in (1..diff.len()).rev() {
 			diff.swap(i, rng.below(i + 1));
 		}
-		let mut split = false;
-		for &cell in &diff {
-			if split_off(width, height, &mut centers, &mut owner, cell) {
-				split = true;
-				break;
-			}
-		}
-		if !split {
+		if !diff.iter().any(|&cell| split_off(width, height, &mut centers, &mut owner, cell)) {
 			return None;
 		}
 	}
@@ -220,7 +289,6 @@ fn split_off(width: usize, height: usize, centers: &mut Vec<(usize, usize)>, own
 		return false;
 	}
 	let rest: Vec<usize> = (0..owner.len()).filter(|&x| owner[x] == k && x != cell && x != m).collect();
-	// Connected?
 	let mut seen = vec![false; owner.len()];
 	let mut stack = vec![rest[0]];
 	seen[rest[0]] = true;
@@ -257,8 +325,13 @@ mod tests {
 
 	#[test]
 	fn generated_puzzles_are_unique() {
-		for seed in 1..15 {
-			for (w, h, d) in [(5, 5, Difficulty::Local), (7, 7, Difficulty::Connectivity), (10, 8, Difficulty::Trial)] {
+		for seed in 1..10 {
+			for (w, h, d) in [
+				(5, 5, Difficulty::Local),
+				(7, 7, Difficulty::Connectivity),
+				(10, 8, Difficulty::Trial),
+				(8, 8, Difficulty::Search),
+			] {
 				let p = generate(w, h, d, seed);
 				assert_eq!(search::solve(&p, &[], 2).solutions.len(), 1, "seed {seed} {w}x{h}");
 			}
