@@ -10,7 +10,6 @@ use std::collections::HashSet;
 use crate::{
 	engine::{Cell, Engine, Fact, Galaxy, Level, Mark, MarkKind, ReasonId, Rule},
 	puzzle::{Puzzle, Solution},
-	search,
 };
 
 /// How hard a deduction is.
@@ -512,6 +511,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::search;
 
 	fn site(task: &str, w: usize, h: usize) -> (Puzzle, Solution) {
 		let p = Puzzle::from_site_task(task, w, h).unwrap();

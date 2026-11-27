@@ -133,13 +133,12 @@ pub fn solve(puzzle: &Puzzle, check_unique: bool) -> Report {
 
 	let first = solve_once(&mut slv);
 	let mut other = None;
-	if check_unique {
-		if let Some((_, blocking)) = &first {
-			// Some cell of any other solution is outside the galaxy it has here.
-			if slv.add_clause(blocking.iter().copied()).is_ok() {
-				other = solve_once(&mut slv).map(|(s, _)| s);
-			}
-		}
+	// Some cell of any other solution is outside the galaxy it has here.
+	if check_unique
+		&& let Some((_, blocking)) = &first
+		&& slv.add_clause(blocking.iter().copied()).is_ok()
+	{
+		other = solve_once(&mut slv).map(|(s, _)| s);
 	}
 	stats.solve_time = start.elapsed();
 	let theory = theory.borrow();
