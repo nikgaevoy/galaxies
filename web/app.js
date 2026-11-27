@@ -107,7 +107,9 @@ function setPuzzle(r) {
 	S.marks = new Uint8Array(r.edges.length);
 	S.paint = new Int32Array(r.width * r.height).fill(-1);
 	S.brush = null;
-	S.base = r.marks || [];
+	computeLocked();
+	// Marks on edges inside a center (always without a wall) are dropped.
+	S.base = (r.marks || []).filter(([e]) => !S.locked[e]);
 	for (const [e, k] of S.base) S.marks[e] = k;
 	S.history = [];
 	S.pos = 0;
@@ -179,6 +181,16 @@ function applyChanges(changes, extendLast) {
 	afterChange();
 }
 
+/** Applies changes of the current drag: the first ones that change
+ * something start a move, the rest join it. */
+function applyDrag(changes) {
+	const d = S.drag;
+	const extend = d.group !== null && d.group === S.pos && S.pos === S.history.length;
+	const before = S.pos;
+	applyChanges(changes, extend);
+	if (!extend && S.pos !== before) d.group = S.pos;
+}
+
 function undo() {
 	if (S.pos === 0) return;
 	S.pos--;
@@ -232,14 +244,28 @@ function centerCells(k) {
 	return rows.flatMap((r) => cols.map((c) => r * S.p.width + c));
 }
 
+/** Which center touches each cell, and the edges between cells of one
+ * center: they never have a wall and cannot be marked. */
+function computeLocked() {
+	const { width: w, height: h } = S.p;
+	S.centerOf = new Int32Array(w * h).fill(-1);
+	S.p.centers.forEach((_, k) => centerCells(k).forEach((c) => (S.centerOf[c] = k)));
+	S.locked = new Uint8Array(S.p.edges.length);
+	S.p.edges.forEach(([a, b], e) => (S.locked[e] = S.centerOf[a] >= 0 && S.centerOf[a] === S.centerOf[b] ? 1 : 0));
+}
+
 function buildBoard() {
 	const { width: w, height: h } = S.p;
 	const W = w * CS + 2 * PAD;
 	const H = h * CS + 2 * PAD;
 	svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+	// Grid lines, except inside centers.
 	let grid = "";
-	for (let r = 1; r < h; r++) grid += `M${PAD} ${PAD + r * CS}H${PAD + w * CS}`;
-	for (let c = 1; c < w; c++) grid += `M${PAD + c * CS} ${PAD}V${PAD + h * CS}`;
+	S.p.edges.forEach((_, e) => {
+		if (S.locked[e]) return;
+		const [x1, y1, x2, y2] = edgeLine(e);
+		grid += `M${x1} ${y1}L${x2} ${y2}`;
+	});
 	let cells = "";
 	for (let c = 0; c < w * h; c++) {
 		const [r, cc] = cellRC(c);
@@ -254,9 +280,6 @@ function buildBoard() {
 		`<g id="g-fill">${cells}</g><path class="grid" d="${grid}"/><g id="g-over-cells"></g>` +
 		`<g id="g-marks"></g><rect class="border" x="${PAD}" y="${PAD}" width="${w * CS}" height="${h * CS}"/>` +
 		`<g id="g-over-edges"></g><g id="g-centers">${centers}</g><g id="g-brush"></g><g id="g-rings"></g>`;
-	// Which center touches each cell.
-	S.centerOf = new Int32Array(w * h).fill(-1);
-	S.p.centers.forEach((_, k) => centerCells(k).forEach((c) => (S.centerOf[c] = k)));
 }
 
 /** Colors of completed galaxies: closed symmetric regions with one center. */
@@ -301,21 +324,6 @@ function galaxyColor(k) {
 	return `hsl(${(k * 137.508) % 360} 65% 62%)`;
 }
 
-/** Edges inside a galaxy the player already sees: between cells of one
- * center, in a closed region, or painted the same color. They get a cross
- * automatically. */
-function autoCrosses(owner) {
-	const auto = new Uint8Array(S.p.edges.length);
-	S.p.edges.forEach(([a, b], e) => {
-		const same =
-			(S.paint[a] >= 0 && S.paint[a] === S.paint[b]) ||
-			(owner[a] >= 0 && owner[a] === owner[b]) ||
-			(S.centerOf[a] >= 0 && S.centerOf[a] === S.centerOf[b]);
-		if (same) auto[e] = 1;
-	});
-	return auto;
-}
-
 function render() {
 	if (!S.p) return;
 	const owner = galaxyFills();
@@ -325,17 +333,16 @@ function render() {
 		rects[c].style.fill = k >= 0 ? galaxyColor(k) : "transparent";
 		rects[c].style.fillOpacity = k >= 0 ? 0.42 : 0;
 	}
-	const auto = autoCrosses(owner);
 	let marks = "";
 	S.marks.forEach((k, e) => {
-		if (!k && !auto[e]) return;
+		if (!k) return;
 		const [x1, y1, x2, y2] = edgeLine(e);
 		if (k === 1) marks += `<line class="wall" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
 		else {
 			const mx = (x1 + x2) / 2;
 			const my = (y1 + y2) / 2;
 			const d = CS * 0.09;
-			marks += `<path class="cross${k ? "" : " auto"}" d="M${mx - d} ${my - d}L${mx + d} ${my + d}M${mx + d} ${my - d}L${mx - d} ${my + d}"/>`;
+			marks += `<path class="cross" d="M${mx - d} ${my - d}L${mx + d} ${my + d}M${mx + d} ${my - d}L${mx - d} ${my + d}"/>`;
 		}
 	});
 	$("g-marks").innerHTML = marks;
@@ -484,7 +491,8 @@ function edgeAt(x, y, lim) {
 	if (vx > 0 && vx < w && r >= 0 && r < h) cand.push([Math.abs(fx - vx), edgeIndex(r * w + vx - 1, r * w + vx)]);
 	if (hy > 0 && hy < h && c >= 0 && c < w) cand.push([Math.abs(fy - hy), edgeIndex((hy - 1) * w + c, hy * w + c)]);
 	const best = cand.filter(([d]) => d < lim).sort((a, b) => a[0] - b[0])[0];
-	return best ? best[1] : -1;
+	// The nearest edge inside a center is not clickable: nothing happens.
+	return best && !S.locked[best[1]] ? best[1] : -1;
 }
 
 /** The cell at a board point, or -1. */
@@ -547,8 +555,7 @@ function brushDown(x, y) {
 		return null;
 	}
 	const value = S.paint[c] === S.brush ? -1 : S.brush;
-	applyChanges(paintChanges(c, value), false);
-	return { value, last: c };
+	return { value, last: c, first: paintChanges(c, value) };
 }
 
 svg.addEventListener("pointerdown", (ev) => {
@@ -558,7 +565,8 @@ svg.addEventListener("pointerdown", (ev) => {
 		ev.preventDefault();
 		const drag = brushDown(x, y);
 		if (drag) {
-			S.drag = { ...drag, id: ev.pointerId, brush: true };
+			S.drag = { value: drag.value, last: drag.last, id: ev.pointerId, brush: true, group: null };
+			applyDrag(drag.first);
 			try {
 				svg.setPointerCapture(ev.pointerId);
 			} catch (err) {
@@ -577,13 +585,13 @@ svg.addEventListener("pointerdown", (ev) => {
 	ev.preventDefault();
 	const kind = ev.button === 2 || ev.shiftKey ? 2 : 1;
 	const value = S.marks[e] === kind ? 0 : kind;
-	S.drag = { value, last: e, id: ev.pointerId };
+	S.drag = { value, last: e, id: ev.pointerId, group: null };
 	try {
 		svg.setPointerCapture(ev.pointerId);
 	} catch (err) {
 		/* not supported: dragging still works inside the board */
 	}
-	applyChanges([{ e, to: value }], false);
+	applyDrag([{ e, to: value }]);
 });
 
 svg.addEventListener("pointermove", (ev) => {
@@ -593,13 +601,17 @@ svg.addEventListener("pointermove", (ev) => {
 		const c = cellAt(x, y);
 		if (c < 0 || c === S.drag.last) return;
 		S.drag.last = c;
-		applyChanges(paintChanges(c, S.drag.value), true);
+		applyDrag(paintChanges(c, S.drag.value));
 		return;
 	}
+	// Near a vertex the perpendicular edge is as close: wait until past it.
+	const fx = (x - PAD) / CS;
+	const fy = (y - PAD) / CS;
+	if (Math.abs(fx - Math.round(fx)) < 0.25 && Math.abs(fy - Math.round(fy)) < 0.25) return;
 	const e = edgeAt(x, y, 0.25);
 	if (e < 0 || e === S.drag.last) return;
 	S.drag.last = e;
-	applyChanges([{ e, to: S.drag.value }], true);
+	applyDrag([{ e, to: S.drag.value }]);
 });
 
 svg.addEventListener("pointerup", (ev) => {
@@ -1017,11 +1029,14 @@ async function main() {
 	if (fromHash && !loadInput(fromHash)) {
 		history.replaceState(null, "", location.pathname);
 	} else if (saved && saved.code && !loadInput(saved.code)) {
-		S.base = saved.base || [];
+		S.base = (saved.base || []).filter(([e]) => !S.locked[e]);
 		for (const [e, k] of S.base) S.marks[e] = k;
-		S.history = saved.history || [];
+		// An older version could mark edges inside centers: drop those changes.
+		const kept = (saved.history || []).map((m) => m.filter((ch) => !("e" in ch) || !S.locked[ch.e]));
+		const pos = kept.slice(0, saved.pos || 0).filter((m) => m.length).length;
+		S.history = kept.filter((m) => m.length);
 		S.pos = 0;
-		while (S.pos < Math.min(saved.pos || 0, S.history.length)) {
+		while (S.pos < Math.min(pos, S.history.length)) {
 			for (const ch of S.history[S.pos]) setValue(ch, ch.to);
 			S.pos++;
 		}

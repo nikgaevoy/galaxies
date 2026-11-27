@@ -166,10 +166,6 @@ button.primary {
 	stroke-linecap: round;
 }
 
-#board .cross.auto {
-	opacity: 0.45;
-}
-
 #board.brush {
 	touch-action: pinch-zoom;
 	cursor: crosshair;

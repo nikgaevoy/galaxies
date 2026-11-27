@@ -1,0 +1,210 @@
+// Undo/redo and edges inside centers, in headless Chromium.
+// Usage: node tools/browser/test_undo.js
+const { chromium, devices } = require("playwright");
+const path = require("path");
+
+const page_url = "file://" + path.resolve(__dirname, "../../dist/galaxies.html");
+let failures = 0;
+function check(cond, what) {
+	console.log((cond ? "ok   " : "FAIL ") + what);
+	if (!cond) failures++;
+}
+
+async function run(browser, name, contextOptions) {
+	const context = await browser.newContext(contextOptions);
+	const page = await context.newPage();
+	const errors = [];
+	page.on("pageerror", (e) => errors.push(String(e)));
+	page.on("dialog", (d) => d.accept());
+	await page.goto(page_url + "#" + encodeURIComponent("cdcntdwd 5 5"));
+	await page.waitForSelector("body[data-ready='1']");
+	const touch = !!contextOptions.hasTouch;
+
+	const toScreen = (x, y) =>
+		page.evaluate(([x, y]) => {
+			const pt = svg.createSVGPoint();
+			pt.x = x;
+			pt.y = y;
+			const p = pt.matrixTransform(svg.getScreenCTM());
+			return { x: p.x, y: p.y };
+		}, [x, y]);
+	const edgePt = async (e) => {
+		const [x1, y1, x2, y2] = await page.evaluate((e) => edgeLine(e), e);
+		return toScreen((x1 + x2) / 2, (y1 + y2) / 2);
+	};
+	const cellPt = async (c) => {
+		const [x, y] = await page.evaluate((c) => [PAD + ((c % S.p.width) + 0.5) * CS, PAD + (Math.floor(c / S.p.width) + 0.5) * CS], c);
+		return toScreen(x, y);
+	};
+	const centerPt = async (k) => {
+		const [x, y] = await page.evaluate((k) => centerXY(k), k);
+		return toScreen(x, y);
+	};
+	const tap = async (pt, opts) => (touch ? page.touchscreen.tap(pt.x, pt.y) : page.mouse.click(pt.x, pt.y, opts));
+	const drag = async (points) => {
+		await page.mouse.move(points[0].x, points[0].y);
+		await page.mouse.down();
+		for (const p of points.slice(1)) await page.mouse.move(p.x, p.y, { steps: 8 });
+		await page.mouse.up();
+	};
+	const snap = () => page.evaluate(() => JSON.stringify({ m: Array.from(S.marks), p: Array.from(S.paint) }));
+	const hist = () => page.evaluate(() => [S.history.length, S.pos]);
+
+	// Edges inside centers: computed independently from the centers.
+	const { locked, expected, gridSegments } = await page.evaluate(() => {
+		const expected = new Array(S.p.edges.length).fill(0);
+		S.p.centers.forEach((_, k) => {
+			const cells = centerCells(k);
+			S.p.edges.forEach(([a, b], e) => cells.includes(a) && cells.includes(b) && (expected[e] = 1));
+		});
+		const grid = svg.querySelector(".grid").getAttribute("d");
+		return { locked: Array.from(S.locked), expected, gridSegments: (grid.match(/M/g) || []).length };
+	});
+	const nLocked = expected.filter(Boolean).length;
+	check(JSON.stringify(locked) === JSON.stringify(expected) && nLocked > 0, `${name}: ${nLocked} edges inside centers are locked`);
+	check(gridSegments === locked.length - nLocked, `${name}: no grid line inside centers`);
+	const empty = await snap();
+	for (let e = 0; e < locked.length; e++) {
+		if (!locked[e]) continue;
+		await tap(await edgePt(e));
+		if (!touch) await page.mouse.click((await edgePt(e)).x, (await edgePt(e)).y, { button: "right" });
+	}
+	check((await snap()) === empty && (await hist())[0] === 0, `${name}: clicks on locked edges change nothing and add no move`);
+
+	// A sequence of moves of every kind; each must be exactly one move.
+	const walls = await page.evaluate(() => S.p.walls);
+	const free = walls.map((_, e) => e).filter((e) => !locked[e]);
+	const snaps = [await snap()];
+	const expectMove = async (what) => {
+		snaps.push(await snap());
+		const [len, pos] = await hist();
+		check(len === snaps.length - 1 && pos === len && snaps.at(-1) !== snaps.at(-2), `${name}: ${what} is one move (${len}/${pos})`);
+	};
+	const rightWall = free.find((e) => walls[e]);
+	const rightCross = free.find((e) => !walls[e]);
+	await tap(await edgePt(rightWall));
+	await expectMove("a wall");
+	if (touch) {
+		await page.click("#btn-mode");
+		await tap(await edgePt(rightCross));
+		await page.click("#btn-mode");
+	} else await tap(await edgePt(rightCross), { button: "right" });
+	await expectMove("a cross");
+	for (let l = 0; l < 3; l++) await page.click("#btn-hint");
+	check((await page.locator("#panel [data-act='hint-apply']").count()) === 1, `${name}: a hint to apply`);
+	await page.click("#panel [data-act='hint-apply']");
+	await expectMove("applying a hint");
+	if (!touch) {
+		// Three walls in a row along the line between rows 3 and 4.
+		const row = await page.evaluate(() => [0, 1, 2].map((c) => edgeIndex(3 * S.p.width + c, 4 * S.p.width + c)));
+		const pts = [];
+		for (const e of row) pts.push(await edgePt(e));
+		const countWalls = () => page.evaluate(() => S.marks.reduce((n, k) => n + (k === 1), 0));
+		const before = await countWalls();
+		const fresh = await page.evaluate((row) => row.filter((e) => S.marks[e] !== 1).length, row);
+		await drag(pts);
+		const marked = await page.evaluate((row) => row.map((e) => S.marks[e]), row);
+		check(marked.every((k) => k === 1), `${name}: dragging marks three walls (${marked})`);
+		const after = await countWalls();
+		check(after === before + fresh, `${name}: and nothing else (${before} + ${fresh} -> ${after} walls)`);
+		await expectMove("a dragged line");
+	}
+	// Brush: pick a color, paint a cell with its mirror, then a stroke.
+	await page.click("#btn-tool");
+	const plan = await page.evaluate(() => {
+		for (let c = 0; c < S.p.owner.length; c++) {
+			const k = S.p.owner[c];
+			const m = mirrorCell(c, k);
+			if (S.centerOf[c] < 0 && m >= 0 && m !== c) return { k, c, m };
+		}
+	});
+	await tap(await centerPt(plan.k));
+	check((await hist())[0] === snaps.length - 1, `${name}: picking a color is not a move`);
+	await tap(await cellPt(plan.c));
+	await expectMove("painting a cell and its mirror");
+	{
+		const stroke = await page.evaluate((pl) => {
+			const w = S.p.width;
+			const r = Math.floor(pl.c / w);
+			const row = [0, 1, 2, 3, 4].map((c) => r * w + c).filter((c) => c !== pl.c && c !== pl.m && S.paint[c] < 0);
+			return row.slice(0, 2);
+		}, plan);
+		const pts = [];
+		for (const c of stroke) pts.push(await cellPt(c));
+		if (touch) {
+			// One finger moving over the board: real touch events.
+			const cdp = await context.newCDPSession(page);
+			const tp = (p) => [{ x: p.x, y: p.y }];
+			await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: tp(pts[0]) });
+			for (let i = 1; i <= 8; i++) {
+				const f = i / 8;
+				const p = { x: pts[0].x + (pts[1].x - pts[0].x) * f, y: pts[0].y + (pts[1].y - pts[0].y) * f };
+				await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: tp(p) });
+			}
+			await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+		} else await drag(pts);
+		const painted = await page.evaluate((cs) => cs.map((c) => S.paint[c]), stroke);
+		check(painted.every((k) => k >= 0), `${name}: the stroke paints every cell it passes (${painted})`);
+		await expectMove("a brush stroke");
+	}
+	await tap(await cellPt(plan.c));
+	const erased = await page.evaluate((pl) => [S.paint[pl.c], S.paint[pl.m]], plan);
+	check(erased[0] === -1 && erased[1] === -1, `${name}: tapping a painted cell erases it and its mirror`);
+	await expectMove("erasing");
+	await page.click("#btn-tool");
+	await page.click("#btn-more");
+	await page.click("#more-solution");
+	await expectMove("showing the solution");
+	await page.click("#btn-more");
+	await page.click("#more-reset");
+	await expectMove("starting over");
+
+	// Undo everything, then redo everything, state by state.
+	const n = snaps.length - 1;
+	let ok = true;
+	for (let i = n; i > 0; i--) {
+		await page.click("#btn-undo");
+		ok &&= (await snap()) === snaps[i - 1];
+	}
+	check(ok && (await page.locator("#btn-undo").isDisabled()), `${name}: undo walks back through all ${n} states`);
+	ok = true;
+	for (let i = 1; i <= n; i++) {
+		await page.click("#btn-redo");
+		ok &&= (await snap()) === snaps[i];
+	}
+	check(ok && (await page.locator("#btn-redo").isDisabled()), `${name}: redo walks forward through all ${n} states`);
+	if (!touch) {
+		await page.keyboard.press("Control+z");
+		check((await snap()) === snaps[n - 1], `${name}: Ctrl+Z undoes`);
+		await page.keyboard.press("Control+y");
+		check((await snap()) === snaps[n], `${name}: Ctrl+Y redoes`);
+	}
+
+	// Undo some, reload: the position and the redo tail survive.
+	for (let i = 0; i < 3; i++) await page.click("#btn-undo");
+	await page.reload();
+	await page.waitForSelector("body[data-ready='1']");
+	const [len, pos] = await hist();
+	check(len === n && pos === n - 3 && (await snap()) === snaps[n - 3], `${name}: reload keeps history and position (${len}/${pos})`);
+	await page.click("#btn-redo");
+	check((await snap()) === snaps[n - 2], `${name}: redo works after reload`);
+	// A new move drops the redo tail.
+	const another = free.find((e) => !(JSON.parse(snaps[n - 2]).m[e]));
+	await tap(await edgePt(another));
+	const [len2, pos2] = await hist();
+	check(len2 === n - 1 && pos2 === n - 1 && (await page.locator("#btn-redo").isDisabled()), `${name}: a new move after undo drops the redo tail (${len2}/${pos2})`);
+	await page.click("#btn-undo");
+	check((await snap()) === snaps[n - 2], `${name}: and can itself be undone`);
+
+	check(errors.length === 0, `${name}: no page errors ${errors.join(" | ")}`);
+	await context.close();
+}
+
+(async () => {
+	const browser = await chromium.launch();
+	await run(browser, "desktop", { viewport: { width: 1000, height: 1100 } });
+	await run(browser, "phone", { ...devices["Pixel 7"] });
+	await browser.close();
+	console.log(failures ? `${failures} FAILED` : "all passed");
+	process.exit(failures ? 1 : 0);
+})();

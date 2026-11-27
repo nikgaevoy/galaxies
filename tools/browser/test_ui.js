@@ -44,8 +44,9 @@ async function run(browser, name, contextOptions, scale) {
 
 	check((await page.locator("#board circle.center").count()) === 8, `${name}: 8 centers drawn`);
 	const walls = await page.evaluate(() => S.p.walls);
-	const wallEdge = walls.indexOf(true);
-	const openEdge = walls.indexOf(false);
+	const lockedEdges = await page.evaluate(() => Array.from(S.locked));
+	const wallEdge = walls.findIndex((w, e) => w && !lockedEdges[e]);
+	const openEdge = walls.findIndex((w, e) => !w && !lockedEdges[e]);
 
 	check(!(await page.locator("#brushbar").isVisible()), `${name}: brush bar hidden with the line tool`);
 
@@ -114,7 +115,7 @@ async function run(browser, name, contextOptions, scale) {
 	const markedNow = await page.evaluate(() => Array.from(S.marks));
 	const S_marked = (e) => markedNow[e] !== 0;
 	const hintEdge = hint.target.type === "wall" ? hint.target.edge : -1;
-	const wrongEdge = walls.findIndex((w, e) => !w && e !== openEdge && e !== hintEdge && !S_marked(e));
+	const wrongEdge = walls.findIndex((w, e) => !w && !lockedEdges[e] && e !== openEdge && e !== hintEdge && !S_marked(e));
 	await click(wrongEdge);
 	const rightEdges = walls.map((w, e) => (w && e !== hintEdge && !S_marked(e) ? e : -1)).filter((e) => e >= 0).slice(0, 3);
 	for (const e of rightEdges) await click(e);
@@ -174,7 +175,7 @@ async function run(browser, name, contextOptions, scale) {
 	await tapAt(await pointOf({ cell: plan.c }));
 	const painted = await page.evaluate((pl) => [S.paint[pl.c], S.paint[pl.m]], plan);
 	check(painted[0] === plan.k && painted[1] === plan.k, `${name}: painting also paints the mirror cell (${painted})`);
-	check((await page.locator("#board .cross.auto").count()) > 0, `${name}: crosses appear automatically`);
+	check((await page.locator("#board .cross").count()) === 0, `${name}: no crosses drawn by painting`);
 	await page.screenshot({ path: `${out}/${name}-brush.png` });
 	// A wrong paint shows up in the tail and the contradiction.
 	const wrongPaint = await page.evaluate(() => {
@@ -217,14 +218,14 @@ async function run(browser, name, contextOptions, scale) {
 	// Import a code with progress.
 	await page.click("#btn-new");
 	await page.click("[data-tab='import']");
-	await page.fill("#import-text", "galaxies:5:5:cdcntdwd:1");
+	await page.fill("#import-text", "galaxies:5:5:cdcntdwd:01");
 	await page.click("#import-go");
-	check((await page.evaluate(() => S.p.width === 5 && S.marks[0] === 1)), `${name}: import with progress`);
+	check((await page.evaluate(() => S.p.width === 5 && S.marks[1] === 1 && S.marks[0] === 0)), `${name}: import with progress`);
 
 	// Reload keeps the state.
 	await page.reload();
 	await page.waitForSelector("body[data-ready='1']");
-	check((await page.evaluate(() => S.p.width === 5 && S.marks[0] === 1)), `${name}: state survives reload`);
+	check((await page.evaluate(() => S.p.width === 5 && S.marks[1] === 1 && S.marks[0] === 0)), `${name}: state survives reload`);
 
 	// A 30x30 puzzle: hint speed.
 	const monthly = fs.readFileSync(path.resolve(__dirname, "../../samples.txt"), "utf8").split("\n").find((l) => l.startsWith("monthly"));
