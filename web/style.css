@@ -215,6 +215,12 @@ button.primary {
 	cursor: crosshair;
 }
 
+#board .q {
+	font: bold 22px system-ui, sans-serif;
+	fill: var(--accent);
+	text-anchor: middle;
+}
+
 #board .center {
 	fill: #fff;
 	stroke: #111;

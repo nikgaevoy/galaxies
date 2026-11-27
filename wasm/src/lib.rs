@@ -10,7 +10,7 @@ use std::cell::RefCell;
 
 use galaxies::{
 	assist::{self, ContradictionOutcome, Difficulty, HintOutcome, Step, StepKind, Target},
-	engine::{Mark, MarkKind, Rule},
+	engine::{Engine, Level, Mark, MarkKind, Rule},
 	formats,
 	generate,
 	puzzle::{Puzzle, Solution},
@@ -71,7 +71,11 @@ pub unsafe extern "C" fn call(ptr: *const u8, len: usize) -> *const u8 {
 fn handle(req: &Value) -> Result<Value, String> {
 	match req["cmd"].as_str().unwrap_or("") {
 		"load" => load(req["input"].as_str().ok_or("no input")?),
-		"hint" => with_loaded(|l| Ok(hint(l, &marks(req)?))),
+		"hint" => with_loaded(|l| {
+			let focus: Vec<usize> =
+				req["questions"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as usize).collect()).unwrap_or_default();
+			Ok(hint(l, &marks(req)?, &focus))
+		}),
 		"contradiction" => with_loaded(|l| Ok(contradiction(l, &marks(req)?))),
 		"generate" => {
 			let w = req["width"].as_u64().unwrap_or(7) as usize;
@@ -143,6 +147,7 @@ fn load(input: &str) -> Result<Value, String> {
 	};
 	let unique = found.solutions.len() == 1;
 	let (difficulty, trials) = assist::rate_detail(&p);
+	let touch = possible_neighbors(&p);
 	let response = json!({
 		"width": p.width,
 		"height": p.height,
@@ -157,9 +162,33 @@ fn load(input: &str) -> Result<Value, String> {
 		"task": parsed.task.unwrap_or_else(|| formats::to_site_task(&p)),
 		"difficulty": difficulty_name(difficulty),
 		"trials": trials,
+		"touch": touch,
 	});
 	LOADED.with_borrow_mut(|l| *l = Some(Loaded { puzzle: p, solution }));
 	Ok(response)
+}
+
+/// Pairs of galaxies that may touch, as far as the rules tell from the
+/// start (no marks): `[i, j, n]` with `n` adjacent cell pairs where one cell
+/// may be in `i` and the other in `j`. Used to color galaxies apart; it
+/// tells nothing the rules do not.
+fn possible_neighbors(p: &Puzzle) -> Vec<(usize, usize, usize)> {
+	use std::collections::HashMap;
+	let e = Engine::new(p, &[], Level::Connectivity);
+	let mut count: HashMap<(usize, usize), usize> = HashMap::new();
+	for edge in 0..p.num_edges() {
+		let (a, b) = p.edge_cells(edge);
+		for i in e.candidates(a) {
+			for j in e.candidates(b) {
+				if i != j {
+					*count.entry((i.min(j), i.max(j))).or_default() += 1;
+				}
+			}
+		}
+	}
+	let mut out: Vec<(usize, usize, usize)> = count.into_iter().map(|((i, j), n)| (i, j, n)).collect();
+	out.sort_unstable();
+	out
 }
 
 fn mark_kind(kind: MarkKind) -> u8 {
@@ -229,8 +258,8 @@ fn step_json(s: &Step) -> Value {
 	})
 }
 
-fn hint(l: &Loaded, marks: &[Mark]) -> Value {
-	match assist::hint(&l.puzzle, &l.solution, marks) {
+fn hint(l: &Loaded, marks: &[Mark], focus: &[usize]) -> Value {
+	match assist::hint_focused(&l.puzzle, &l.solution, marks, focus) {
 		HintOutcome::Errors => json!({ "status": "errors" }),
 		HintOutcome::Done => json!({ "status": "done" }),
 		HintOutcome::Hint(h) => {

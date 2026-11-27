@@ -19,6 +19,7 @@ const TEXTS = {
 			"<h3>Управление</h3><ul>" +
 			"<li><b>Стена</b> — коснитесь ребра между клетками. <b>Крестик</b> отмечает, что стены нет. Мышью можно вести по нескольким рёбрам; правая кнопка ставит другое из двух.</li>" +
 			"<li><b>Кисть</b> — коснитесь центра: выбран его цвет, а клетки центра покрасятся сами. Красьте клетки касанием или протягиванием; повторное касание (или правая кнопка) стирает. «Симметрично» красит и симметричную клетку.</li>" +
+			"<li>Кнопка «?» на панели кисти ставит в клетку знак вопроса вместо цвета — пометка «про эту клетку важно понять». Подсказка в первую очередь говорит о таких клетках (среди одинаково лёгких выводов).</li>" +
 			"<li>Между клетками разных цветов стены появляются сами и исчезают, если снять покраску; стены, поставленные вручную, остаются.</li>" +
 			"<li>Рёбра внутри центра не нажимаются: стены там не бывает.</li>" +
 			"<li>Отмена и повтор — стрелки или Ctrl+Z / Ctrl+Y. Клавиши W, X, B — стена, крестик, кисть; H — подсказка.</li></ul>" +
@@ -33,6 +34,8 @@ const TEXTS = {
 		symmetric: "симметрично",
 		pick_color: "Коснитесь центра, чтобы выбрать цвет.",
 		brush_chosen: "Красьте клетки; повторное касание стирает.",
+		brush_question: "Ставьте «?» в клетки, про которые надо понять; подсказка начнёт с них.",
+		question_title: "Знак вопроса: пометить клетку, про которую важно понять",
 		hint_paint: "Эта клетка — в галактике отмеченного центра.",
 		r_separate: "Соседние клетки не могут быть в одной галактике — между ними стена.",
 		r_separate_geom: "У соседних клеток нет ни одной общей возможной галактики — между ними стена.",
@@ -143,6 +146,7 @@ const TEXTS = {
 			"<h3>Controls</h3><ul>" +
 			"<li><b>Wall</b>: tap an edge between cells. A <b>cross</b> marks that there is no wall. With a mouse you can drag along several edges; the right button places the other mark.</li>" +
 			"<li><b>Brush</b>: tap a center to pick its color; the center's cells are painted at once. Paint cells by tapping or dragging; tap again (or use the right button) to erase. “Symmetric” paints the mirror cell too.</li>" +
+			"<li>The “?” button on the brush bar puts a question mark in a cell instead of a color: “I want to understand this cell”. Hints talk about such cells first (among equally easy deductions).</li>" +
 			"<li>Walls appear by themselves between cells of different colors and go away when you erase the paint; walls you placed by hand stay.</li>" +
 			"<li>Edges inside a center can't be clicked: there is never a wall there.</li>" +
 			"<li>Undo and redo: the arrows or Ctrl+Z / Ctrl+Y. Keys W, X, B: wall, cross, brush; H: hint.</li></ul>" +
@@ -157,6 +161,8 @@ const TEXTS = {
 		symmetric: "symmetric",
 		pick_color: "Tap a center to pick a color.",
 		brush_chosen: "Paint cells; tap again to erase.",
+		brush_question: "Put “?” in cells you want to understand; hints start with them.",
+		question_title: "Question mark: mark a cell you want to understand",
 		hint_paint: "This cell is in the highlighted center's galaxy.",
 		r_separate: "The neighboring cells can't be in the same galaxy, so there is a wall between them.",
 		r_separate_geom: "The neighboring cells share no possible galaxy, so there is a wall between them.",

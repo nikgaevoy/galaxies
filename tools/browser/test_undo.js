@@ -5,6 +5,7 @@ const path = require("path");
 
 const page_url = "file://" + path.resolve(__dirname, "../../dist/galaxies.html");
 let failures = 0;
+const Q_VALUE = -2;
 function check(cond, what) {
 	console.log((cond ? "ok   " : "FAIL ") + what);
 	if (!cond) failures++;
@@ -261,6 +262,28 @@ async function run(browser, name, contextOptions) {
 	await page.click("#btn-redo");
 	await page.click("#btn-redo");
 	check(!(await autoWall())[0], `${name}: redoing removes it again`);
+
+	// Question marks: a move each, drawn, not a claim, sent to hints as questions.
+	await page.click("[data-tool='brush']");
+	await page.click("#brush-q");
+	const qc = await page.evaluate(() => S.paint.findIndex((k, c) => k < 0 && S.centerOf[c] < 0));
+	const qMoves = (await hist())[0];
+	await tap(await cellPt(qc));
+	const q = await page.evaluate((c) => ({
+		value: S.paint[c],
+		drawn: document.querySelectorAll("#board text.q").length,
+		paints: withMarks({}).paints.some(([x]) => x === c),
+		questions: withMarks({}).questions,
+	}), qc);
+	check(q.value === Q_VALUE && q.drawn === 1 && !q.paints && q.questions.includes(qc), `${name}: a question mark is drawn and asked, not claimed (${JSON.stringify(q)})`);
+	check((await hist())[0] === qMoves + 1, `${name}: a question mark is one move`);
+	await page.click("#btn-tail");
+	check((await page.locator("#panel").innerText()).length > 0 && (await page.evaluate(() => !S.overlay)), `${name}: a question mark is not an error`);
+	await tap(await cellPt(qc));
+	check((await page.evaluate((c) => S.paint[c], qc)) === -1 && (await hist())[0] === qMoves + 2, `${name}: tapping it again erases it in one move`);
+	await page.click("#btn-undo");
+	check((await page.evaluate((c) => S.paint[c], qc)) === Q_VALUE, `${name}: undo brings it back`);
+	await page.click("[data-tool='wall']");
 
 	// Painting every cell right solves the puzzle without hand-made walls.
 	await page.click("#btn-more");

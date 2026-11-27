@@ -30,6 +30,8 @@ function api(req) {
 // ---------------------------------------------------------------- state
 
 const STORE = "galaxies.v1";
+/** A painted cell's value for a question mark (not a galaxy). */
+const Q = -2;
 const CS = 40;
 const PAD = 8;
 
@@ -94,9 +96,16 @@ function currentPaints() {
 	return out;
 }
 
-/** A request with the player's marks and painted cells. */
+/** Cells marked with a question mark. */
+function currentQuestions() {
+	const out = [];
+	S.paint.forEach((k, c) => k === Q && out.push(c));
+	return out;
+}
+
+/** A request with the player's marks, painted cells and question marks. */
 function withMarks(req) {
-	return { ...req, marks: currentMarks(), paints: currentPaints() };
+	return { ...req, marks: currentMarks(), paints: currentPaints(), questions: currentQuestions() };
 }
 
 // ---------------------------------------------------------------- puzzle
@@ -107,6 +116,7 @@ function setPuzzle(r) {
 	S.paint = new Int32Array(r.width * r.height).fill(-1);
 	S.brush = null;
 	computeLocked();
+	computeColors();
 	// Marks on edges inside a center (always without a wall) are dropped.
 	S.base = (r.marks || []).filter(([e]) => !S.locked[e]);
 	for (const [e, k] of S.base) S.marks[e] = k;
@@ -287,7 +297,7 @@ function buildBoard() {
 		centers += `<circle class="center" cx="${x}" cy="${y}" r="${CS * 0.17}"/>`;
 	});
 	svg.innerHTML =
-		`<g id="g-fill">${cells}</g><path class="grid" d="${grid}"/><g id="g-over-cells"></g>` +
+		`<g id="g-fill">${cells}</g><g id="g-quest"></g><path class="grid" d="${grid}"/><g id="g-over-cells"></g>` +
 		`<g id="g-marks"></g><rect class="border" x="${PAD}" y="${PAD}" width="${w * CS}" height="${h * CS}"/>` +
 		`<g id="g-over-edges"></g><g id="g-centers">${centers}</g><g id="g-brush"></g><g id="g-rings"></g>`;
 }
@@ -330,19 +340,93 @@ function galaxyFills() {
 	return owner;
 }
 
+/** Distinct colors; galaxies get them so that close centers differ most. */
+const PALETTE = [
+	"#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4",
+	"#42d4f4", "#f032e6", "#bfef45", "#469990", "#9a6324", "#dcbeff",
+];
+
+/** CIE Lab of a #rrggbb color. */
+function lab(hex) {
+	const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+	const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16) / 255));
+	const xyz = [
+		(0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047,
+		0.2126 * r + 0.7152 * g + 0.0722 * b,
+		(0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883,
+	].map((t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116));
+	return [116 * xyz[1] - 16, 500 * (xyz[0] - xyz[1]), 200 * (xyz[1] - xyz[2])];
+}
+
+const PALETTE_DIST = (() => {
+	const labs = PALETTE.map(lab);
+	return labs.map((a) => labs.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])));
+})();
+
+/** Assigns palette colors greedily so that galaxies that may touch get
+ * colors far apart: galaxies whose centers are close, and galaxies the rules
+ * allow in two neighboring cells (from the start, so the colors give away
+ * nothing the rules do not). Galaxies with the most such neighbors go first;
+ * each takes the color least like its neighbors' colors. */
+function computeColors() {
+	const n = S.p.centers.length;
+	const pos = S.p.centers.map(([r, c]) => [r / 2, c / 2]);
+	const weights = new Map();
+	const add = (i, j, w) => {
+		const key = Math.min(i, j) * 100000 + Math.max(i, j);
+		weights.set(key, (weights.get(key) || 0) + w);
+	};
+	for (let i = 0; i < n; i++) {
+		for (let j = i + 1; j < n; j++) {
+			const d = Math.hypot(pos[i][0] - pos[j][0], pos[i][1] - pos[j][1]);
+			if (d <= 3.5) add(i, j, 1 / Math.max(d, 0.5));
+		}
+	}
+	for (const [i, j, cells] of S.p.touch || []) add(i, j, 3 * Math.min(1, cells / 2));
+	const near = Array.from({ length: n }, () => []);
+	for (const [key, w] of weights) {
+		const i = Math.floor(key / 100000);
+		const j = key % 100000;
+		near[i].push([j, w]);
+		near[j].push([i, w]);
+	}
+	const weight = near.map((l) => l.reduce((s, [, w]) => s + w, 0));
+	const order = [...Array(n).keys()].sort((a, b) => weight[b] - weight[a] || a - b);
+	const color = new Array(n).fill(-1);
+	const used = new Array(PALETTE.length).fill(0);
+	for (const k of order) {
+		let best = 0;
+		let bestCost = Infinity;
+		for (let h = 0; h < PALETTE.length; h++) {
+			let cost = used[h] * 1e-3;
+			for (const [j, w] of near[k]) if (color[j] >= 0) cost += w * Math.max(0, 70 - PALETTE_DIST[h][color[j]]) ** 2;
+			if (cost < bestCost) [best, bestCost] = [h, cost];
+		}
+		color[k] = best;
+		used[best]++;
+	}
+	S.colors = color.map((h) => PALETTE[h]);
+}
+
 function galaxyColor(k) {
-	return `hsl(${(k * 137.508) % 360} 65% 62%)`;
+	return S.colors[k];
 }
 
 function render() {
 	if (!S.p) return;
 	const owner = galaxyFills();
 	const rects = $("g-fill").children;
+	let quest = "";
 	for (let c = 0; c < rects.length; c++) {
 		const k = S.paint[c] >= 0 ? S.paint[c] : owner[c];
 		rects[c].style.fill = k >= 0 ? galaxyColor(k) : "transparent";
 		rects[c].style.fillOpacity = k >= 0 ? 0.42 : 0;
+		if (S.paint[c] === Q) {
+			const [r, cc] = cellRC(c);
+			quest += `<text class="q" x="${PAD + (cc + 0.5) * CS}" y="${PAD + (r + 0.5) * CS + CS * 0.19}">?</text>`;
+		}
 	}
+	$("g-quest").innerHTML = quest;
 	let marks = "";
 	S.marks.forEach((k, e) => {
 		const auto = k !== 1 && paintWall(e);
@@ -358,7 +442,7 @@ function render() {
 	});
 	$("g-marks").innerHTML = marks;
 	let brush = "";
-	if (S.tool === "brush" && S.brush !== null) {
+	if (S.tool === "brush" && S.brush !== null && S.brush >= 0) {
 		const [x, y] = centerXY(S.brush);
 		brush = `<circle cx="${x}" cy="${y}" r="${CS * 0.3}" style="fill:none;stroke:${galaxyColor(S.brush)};stroke-width:5"/>`;
 	}
@@ -537,6 +621,7 @@ function mirrorCell(c, k) {
 /** Changes painting `c` with `value` (a galaxy or -1), with its mirror. */
 function paintChanges(c, value) {
 	const out = [{ c, to: value }];
+	if (value === Q) return out;
 	const k = value >= 0 ? value : S.paint[c];
 	if (S.sym && k >= 0) {
 		const m = mirrorCell(c, k);
@@ -1005,11 +1090,18 @@ $("btn-rules").addEventListener("click", () => openDialog("dlg-rules"));
 function updateBrushBar() {
 	$("brushbar").hidden = S.tool !== "brush";
 	svg.classList.toggle("brush", S.tool === "brush");
+	const color = S.brush !== null && S.brush >= 0;
 	const sw = $("brush-color");
-	sw.style.background = S.brush !== null ? galaxyColor(S.brush) : "transparent";
-	sw.style.borderStyle = S.brush !== null ? "solid" : "dashed";
-	$("brush-hint").textContent = t(S.brush !== null ? "brush_chosen" : "pick_color");
+	sw.style.background = color ? galaxyColor(S.brush) : "transparent";
+	sw.style.borderStyle = color ? "solid" : "dashed";
+	$("brush-q").classList.toggle("on", S.brush === Q);
+	$("brush-hint").textContent = t(S.brush === Q ? "brush_question" : color ? "brush_chosen" : "pick_color");
 }
+
+$("brush-q").addEventListener("click", () => {
+	S.brush = S.brush === Q ? null : Q;
+	render();
+});
 
 $("btn-lang").addEventListener("click", () => {
 	S.lang = S.lang === "ru" ? "en" : "ru";

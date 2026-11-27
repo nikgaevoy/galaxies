@@ -117,6 +117,12 @@ fn visible(engine: &Engine, cell: Cell, k: Galaxy) -> bool {
 
 /// Finds the easiest hint for the player's marks.
 pub fn hint(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> HintOutcome {
+	hint_focused(p, solution, marks, &[])
+}
+
+/// [`hint`], preferring, among the easiest hints, facts about the `focus`
+/// cells (the player's question marks): their galaxy or a wall next to them.
+pub fn hint_focused(p: &Puzzle, solution: &Solution, marks: &[Mark], focus: &[Cell]) -> HintOutcome {
 	if marks.iter().any(|m| is_wrong(p, solution, m)) {
 		return HintOutcome::Errors;
 	}
@@ -154,7 +160,7 @@ pub fn hint(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> HintOutcome {
 			// Cannot happen with correct marks; fall back to the solution.
 			break;
 		}
-		if let Some(h) = best_target(&engine, &open_walls, &open_cells, &trials, difficulty) {
+		if let Some(h) = best_target(&engine, &open_walls, &open_cells, &trials, difficulty, focus) {
 			return HintOutcome::Hint(h);
 		}
 	}
@@ -192,21 +198,46 @@ fn targets(engine: &Engine, open_walls: &[usize], open_cells: &[Cell]) -> Vec<(T
 	out
 }
 
-/// The target with the cheapest explanation (walls first on ties).
-fn best_target(engine: &Engine, open_walls: &[usize], open_cells: &[Cell], trials: &Trials, difficulty: Difficulty) -> Option<Hint> {
+/// The target with the cheapest explanation, preferring the focus cells
+/// (and walls first on ties).
+fn best_target(
+	engine: &Engine,
+	open_walls: &[usize],
+	open_cells: &[Cell],
+	trials: &Trials,
+	difficulty: Difficulty,
+	focus: &[Cell],
+) -> Option<Hint> {
 	let p = engine.puzzle();
-	let mut best: Option<(u32, Target, Vec<Step>)> = None;
-	for (target, fact) in targets(engine, open_walls, open_cells) {
+	let focused = |t: &Target| match *t {
+		Target::Wall(e) => {
+			let (a, b) = p.edge_cells(e);
+			focus.contains(&a) || focus.contains(&b)
+		}
+		Target::Paint(c, _) => focus.contains(&c),
+	};
+	// Ranked by (not focused, cost).
+	let mut best: Option<((bool, u32), Target, Vec<Step>)> = None;
+	let mut all = targets(engine, open_walls, open_cells);
+	all.sort_by_key(|(t, _)| !focused(t));
+	for (target, fact) in all {
+		let rank_focus = !focused(&target);
 		let mut chain = Chain::new(engine, trials, None);
-		if let Some((c, _, _)) = &best {
-			chain.limit = c.saturating_sub(1);
+		if let Some(((f, c), _, _)) = &best {
+			if *f && !rank_focus {
+				// A focused target beats any other.
+			} else if *f == rank_focus {
+				chain.limit = c.saturating_sub(1);
+			} else {
+				continue;
+			}
 		}
 		chain.fact(fact);
-		let cost = chain.cost;
-		if chain.over() || best.as_ref().is_some_and(|(c, _, _)| *c <= cost) {
+		let rank = (rank_focus, chain.cost);
+		if chain.over() || best.as_ref().is_some_and(|(r, _, _)| *r <= rank) {
 			continue;
 		}
-		best = Some((cost, target, chain.steps));
+		best = Some((rank, target, chain.steps));
 	}
 	let (_, target, steps) = best?;
 	let mut focus = match target {
@@ -677,6 +708,38 @@ mod tests {
 	fn hints_solve_hard_puzzle() {
 		let levels = play_with_hints("emdsnend", 5, 5);
 		assert!(levels.iter().all(|&l| l <= Difficulty::Trial), "{levels:?}");
+	}
+
+	#[test]
+	fn hints_prefer_question_marks() {
+		let (p, s) = site("emdsnend", 5, 5);
+		let plain = match hint(&p, &s, &[]) {
+			HintOutcome::Hint(h) => h,
+			_ => panic!("no hint"),
+		};
+		// Ask about a cell the plain hint is not about; the hint should be
+		// about it if anything that easy is known about it.
+		for c in 0..p.num_cells() {
+			if let Target::Paint(pc, _) = plain.target
+				&& pc == c
+			{
+				continue;
+			}
+			if let HintOutcome::Hint(h) = hint_focused(&p, &s, &[], &[c]) {
+				let about = match h.target {
+					Target::Paint(x, _) => x == c,
+					Target::Wall(e) => {
+						let (a, b) = p.edge_cells(e);
+						a == c || b == c
+					}
+				};
+				if about {
+					assert!(h.difficulty <= plain.difficulty);
+					return;
+				}
+			}
+		}
+		panic!("no hint ever followed a question mark");
 	}
 
 	#[test]
