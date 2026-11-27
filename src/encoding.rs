@@ -2,8 +2,10 @@
 //!
 //! There is one variable per orbit {p, mirror_k(p)} of each galaxy k, so every
 //! galaxy is symmetric about its center by construction. Clauses state that
-//! each cell belongs to exactly one galaxy. Connectivity is left to the
-//! theory (see `theory`).
+//! each cell belongs to exactly one galaxy. Each edge has a wall variable,
+//! true exactly when its cells are in different galaxies, so the player's
+//! marks can be solver assumptions. Connectivity is left to the theory (see
+//! `theory`).
 
 use pindakaas::{BoolVal, ClauseDatabase, ClauseDatabaseTools, Lit, Unsatisfiable, Var};
 
@@ -23,6 +25,8 @@ pub struct Encoding {
 	pub member: Vec<Vec<BoolVal>>,
 	/// The orbit variables, in creation order.
 	pub vars: Vec<Var>,
+	/// `walls[e]`: whether edge `e` has a wall.
+	pub walls: Vec<Lit>,
 	/// Number of clauses added.
 	pub num_clauses: usize,
 }
@@ -91,7 +95,47 @@ impl Encoding {
 				}
 			}
 		}
-		Ok(Encoding { member, vars, num_clauses })
+		// Walls: an edge has a wall iff its cells are in different galaxies.
+		let walls: Vec<Lit> = db.new_var_range(p.num_edges()).map(Lit::from).collect();
+		let mut add = |db: &mut Db, clause: &[BoolVal]| {
+			num_clauses += 1;
+			db.add_clause(clause.iter().copied())
+		};
+		for (e, &w) in walls.iter().enumerate() {
+			let (a, b) = p.edge_cells(e);
+			let w = BoolVal::Lit(w);
+			for k in 0..p.num_galaxies() {
+				let (xa, xb) = (member[k][a], member[k][b]);
+				match (xa, xb) {
+					(BoolVal::Const(false), BoolVal::Const(false)) => {}
+					_ => {
+						// Same galaxy: no wall. No wall: same galaxy.
+						add(db, &[!xa, !xb, !w])?;
+						add(db, &[w, !xa, xb])?;
+						add(db, &[w, !xb, xa])?;
+					}
+				}
+			}
+		}
+		// Redundant: walls do not end at a vertex.
+		for r in 1..p.height {
+			for c in 1..p.width {
+				let cell = |r: usize, c: usize| p.cell(r, c);
+				let e = |x, y| BoolVal::Lit(walls[p.edge_between(x, y).unwrap()]);
+				let around = [
+					e(cell(r - 1, c - 1), cell(r - 1, c)),
+					e(cell(r, c - 1), cell(r, c)),
+					e(cell(r - 1, c - 1), cell(r, c - 1)),
+					e(cell(r - 1, c), cell(r, c)),
+				];
+				for i in 0..4 {
+					let mut clause = vec![!around[i]];
+					clause.extend((0..4).filter(|&j| j != i).map(|j| around[j]));
+					add(db, &clause)?;
+				}
+			}
+		}
+		Ok(Encoding { member, vars, walls, num_clauses })
 	}
 
 	/// Reads the solution off a model.

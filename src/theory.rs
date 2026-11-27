@@ -110,6 +110,81 @@ impl Connectivity {
 	}
 }
 
+impl Connectivity {
+	/// The galaxy each orbit variable belongs to.
+	pub fn galaxy_of_vars(&self) -> Vec<(pindakaas::Var, usize)> {
+		let mut out = Vec::new();
+		for (k, m) in self.member.iter().enumerate() {
+			for v in m {
+				if let BoolVal::Lit(l) = v {
+					out.push((l.var(), k));
+				}
+			}
+		}
+		out.sort_unstable_by_key(|&(v, _)| v);
+		out.dedup();
+		out
+	}
+
+	/// Cut clauses that are unit or falsified under a partial assignment
+	/// (`value` gives `None` for unassigned literals), for galaxies `ks`: a
+	/// cell that the center can no longer reach through cells that may still
+	/// be in the galaxy is not in it.
+	pub fn propagate(&mut self, ks: &[usize], value: impl Fn(Lit) -> Option<bool>) -> Vec<Vec<Lit>> {
+		let mut clauses = Vec::new();
+		for &k in ks {
+			let member = &self.member[k];
+			let possible = |cell: usize| match member[cell] {
+				BoolVal::Const(b) => b,
+				BoolVal::Lit(l) => value(l) != Some(false),
+			};
+			let stamp = next_stamp(&mut self.stamp, &mut self.seen);
+			self.stack.clear();
+			for &c in &self.center_cells[k] {
+				self.seen[c] = stamp;
+				self.stack.push(c);
+			}
+			flood(&self.neighbors, &mut self.seen, stamp, &mut self.stack, &possible, |_| {});
+			for &start in &self.candidates[k] {
+				if self.seen[start] == stamp || !possible(start) {
+					continue;
+				}
+				let mut component = Vec::new();
+				self.seen[start] = stamp;
+				self.stack.push(start);
+				flood(&self.neighbors, &mut self.seen, stamp, &mut self.stack, &possible, |cell| component.push(cell));
+				let mut boundary: Vec<Lit> = component
+					.iter()
+					.flat_map(|&cell| &self.neighbors[cell])
+					.filter_map(|&q| match member[q] {
+						BoolVal::Lit(l) if self.seen[q] != stamp => Some(l),
+						_ => None,
+					})
+					.collect();
+				boundary.sort_unstable_by_key(|l| l.var());
+				boundary.dedup();
+				let mut inside: Vec<Lit> = component
+					.iter()
+					.filter_map(|&cell| match member[cell] {
+						BoolVal::Lit(l) => Some(l),
+						BoolVal::Const(_) => None,
+					})
+					.collect();
+				inside.sort_unstable_by_key(|l| l.var());
+				inside.dedup();
+				if component.iter().any(|&c| member[c] == BoolVal::Const(true)) {
+					// A cell fixed to the galaxy is cut off: a falsified clause.
+					clauses.push(boundary.clone());
+				}
+				for l in inside {
+					clauses.push(std::iter::once(!l).chain(boundary.iter().copied()).collect());
+				}
+			}
+		}
+		clauses
+	}
+}
+
 /// Advances the visit stamp, clearing the marks when it wraps around.
 fn next_stamp(stamp: &mut u32, seen: &mut [u32]) -> u32 {
 	*stamp = stamp.wrapping_add(1);

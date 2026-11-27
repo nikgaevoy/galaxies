@@ -129,7 +129,8 @@ function loadInput(input) {
 function updateInfo() {
 	if (!S.p) return;
 	const level = t("level_" + S.p.difficulty);
-	$("info").textContent = t("info", { w: S.p.width, h: S.p.height, level }) + (isSolved() ? " · ✓" : "");
+	const trials = S.p.trials ? " · " + t("info_trials", { n: S.p.trials }) : "";
+	$("info").textContent = t("info", { w: S.p.width, h: S.p.height, level }) + trials + (isSolved() ? " · ✓" : "");
 }
 
 function edgeIndex(a, b) {

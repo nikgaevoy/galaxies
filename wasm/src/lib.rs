@@ -142,6 +142,7 @@ fn load(input: &str) -> Result<Value, String> {
 		return Err("the puzzle has no solution".into());
 	};
 	let unique = found.solutions.len() == 1;
+	let (difficulty, trials) = assist::rate_detail(&p);
 	let response = json!({
 		"width": p.width,
 		"height": p.height,
@@ -154,15 +155,11 @@ fn load(input: &str) -> Result<Value, String> {
 		"code": formats::to_code(&p, &[]),
 		"puzzlink": formats::to_puzzlink(&p),
 		"task": parsed.task.unwrap_or_else(|| formats::to_site_task(&p)),
-		"difficulty": difficulty_name(rate(&p, &solution)),
+		"difficulty": difficulty_name(difficulty),
+		"trials": trials,
 	});
 	LOADED.with_borrow_mut(|l| *l = Some(Loaded { puzzle: p, solution }));
 	Ok(response)
-}
-
-/// The hardest hint needed to solve the puzzle from scratch by hints.
-fn rate(p: &Puzzle, solution: &Solution) -> Difficulty {
-	generate::rate(p, solution)
 }
 
 fn mark_kind(kind: MarkKind) -> u8 {

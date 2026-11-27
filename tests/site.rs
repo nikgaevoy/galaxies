@@ -27,3 +27,8 @@ fn samples() {
 fn corpus() {
 	check_file("corpus.txt");
 }
+
+#[test]
+fn corpus_site2() {
+	check_file("corpus_site2.txt");
+}

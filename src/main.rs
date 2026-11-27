@@ -1,10 +1,16 @@
 use std::{fs, process::ExitCode, time::Duration};
 
-use galaxies::{puzzle::Puzzle, solve::solve};
+use galaxies::{
+	puzzle::Puzzle,
+	search,
+	solve::{Options, solve, solve_with},
+};
 
 const USAGE: &str = "usage:
   galaxies solve TASK WIDTH HEIGHT [HASH]   solve a puzzle-galaxies.com task
-  galaxies bench FILE                       solve every `label width height task hash` line
+  galaxies bench FILE [check|propagate]     solve every `label width height task hash` line with
+                                            CaDiCaL (theory checking models only, or propagating;
+                                            default propagate) and with the engine's search
   galaxies gen WIDTH HEIGHT LEVEL [SEEDS]   generate puzzles (LEVEL: local, connectivity, trial, search)
   galaxies corpus WIDTH HEIGHT LEVEL N [FIRST_SEED]
                                             generated puzzles as corpus lines (label w h task hash)";
@@ -14,7 +20,9 @@ fn main() -> ExitCode {
 	let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
 		["solve", task, w, h] => cmd_solve(task, w, h, None),
 		["solve", task, w, h, hash] => cmd_solve(task, w, h, Some(hash)),
-		["bench", file] => cmd_bench(file),
+		["bench", file] => cmd_bench(file, true),
+		["bench", file, "check"] => cmd_bench(file, false),
+		["bench", file, "propagate"] => cmd_bench(file, true),
 		["gen", w, h, level] => cmd_gen(w, h, level, "1"),
 		["gen", w, h, level, seeds] => cmd_gen(w, h, level, seeds),
 		["corpus", w, h, level, n] => cmd_corpus(w, h, level, n, "1"),
@@ -81,12 +89,13 @@ fn cmd_solve(task: &str, w: &str, h: &str, hash: Option<&str>) -> Result<bool, S
 	Ok(ok)
 }
 
-fn cmd_bench(file: &str) -> Result<bool, String> {
+fn cmd_bench(file: &str, propagate: bool) -> Result<bool, String> {
 	let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
 	println!(
-		"{:<13} {:>5} {:>4} {:>6} {:>5} {:>6} {:>6} {:>5} {:>9} {:>7}",
-		"label", "size", "K", "fixed", "vars", "clause", "checks", "cuts", "time ms", "result"
+		"{:<22} {:>5} {:>4} {:>6} {:>5} {:>6} {:>6} {:>6} {:>9} {:>9} {:>7}",
+		"label", "size", "K", "fixed", "vars", "clause", "checks", "cuts", "sat ms", "dfs ms", "result"
 	);
+	let (mut sat_total, mut dfs_total) = (0.0, 0.0);
 	let (mut total, mut failed) = (0, 0);
 	for (lineno, line) in text.lines().enumerate() {
 		let fields: Vec<&str> = line.split_whitespace().collect();
@@ -97,18 +106,26 @@ fn cmd_bench(file: &str) -> Result<bool, String> {
 			continue;
 		};
 		let puzzle = parse_puzzle(task, w, h)?;
-		let report = solve(&puzzle, true);
+		let report = solve_with(&puzzle, &[], Options { check_unique: true, propagate });
 		let s = &report.stats;
+		let start = std::time::Instant::now();
+		let found = search::solve(&puzzle, &[], 2);
+		let dfs = ms(start.elapsed());
+		let sat = ms(s.preprocess_time + s.solve_time);
+		sat_total += sat;
+		dfs_total += dfs;
+		let dfs_ok = found.solutions.len() == 1 && found.solutions[0].site_hash(&puzzle, task) == hash;
 		let result = match &report.solution {
 			None => "NO SOL",
 			Some(_) if report.other.is_some() => "NOT UNQ",
 			Some(sol) if sol.site_hash(&puzzle, task) != hash => "BAD HASH",
+			Some(_) if !dfs_ok => "BAD DFS",
 			Some(_) => "ok",
 		};
 		total += 1;
 		failed += usize::from(result != "ok");
 		println!(
-			"{:<13} {:>5} {:>4} {:>5}% {:>5} {:>6} {:>6} {:>5} {:>9.2} {:>7}",
+			"{:<22} {:>5} {:>4} {:>5}% {:>5} {:>6} {:>6} {:>6} {:>9.2} {:>9.2} {:>7}",
 			label,
 			format!("{w}x{h}"),
 			puzzle.num_galaxies(),
@@ -117,10 +134,12 @@ fn cmd_bench(file: &str) -> Result<bool, String> {
 			s.clauses,
 			s.checks,
 			s.cuts,
-			ms(s.preprocess_time + s.solve_time),
+			sat,
+			dfs,
 			result
 		);
 	}
+	println!("total: sat {sat_total:.0} ms, dfs {dfs_total:.0} ms");
 	println!("{} of {total} solved, unique and matching the site's hash", total - failed);
 	Ok(failed == 0)
 }
