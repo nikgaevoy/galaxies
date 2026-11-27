@@ -39,8 +39,12 @@ const S = {
 	base: [], // imported marks, not in the history
 	history: [], // moves: arrays of {e, from, to}
 	pos: 0, // moves applied
+	paint: null, // per cell: galaxy painted, or -1
 	lang: "ru",
-	mode: "wall", // what a tap places
+	mode: "wall", // what a tap on an edge places
+	tool: "line", // "line": walls and crosses; "brush": painting cells
+	brush: null, // galaxy being painted with
+	sym: true, // also paint the mirror cell
 	overlay: null,
 	panel: null, // function rendering the panel in the current language
 	drag: null,
@@ -64,7 +68,15 @@ function save() {
 	try {
 		localStorage.setItem(
 			STORE,
-			JSON.stringify({ code: S.p.code, base: S.base, history: S.history, pos: S.pos, lang: S.lang, mode: S.mode }),
+			JSON.stringify({
+				code: S.p.code,
+				base: S.base,
+				history: S.history,
+				pos: S.pos,
+				lang: S.lang,
+				mode: S.mode,
+				sym: S.sym,
+			}),
 		);
 	} catch (e) {
 		/* private mode or full storage: nothing to do */
@@ -77,11 +89,24 @@ function currentMarks() {
 	return out;
 }
 
+function currentPaints() {
+	const out = [];
+	S.paint.forEach((k, c) => k >= 0 && out.push([c, k]));
+	return out;
+}
+
+/** A request with the player's marks and painted cells. */
+function withMarks(req) {
+	return { ...req, marks: currentMarks(), paints: currentPaints() };
+}
+
 // ---------------------------------------------------------------- puzzle
 
 function setPuzzle(r) {
 	S.p = r;
 	S.marks = new Uint8Array(r.edges.length);
+	S.paint = new Int32Array(r.width * r.height).fill(-1);
+	S.brush = null;
 	S.base = r.marks || [];
 	for (const [e, k] of S.base) S.marks[e] = k;
 	S.history = [];
@@ -123,10 +148,24 @@ function isWrong(e) {
 	return (S.marks[e] === 1 && !S.p.walls[e]) || (S.marks[e] === 2 && S.p.walls[e]);
 }
 
+function isWrongCell(c) {
+	return S.paint[c] >= 0 && S.paint[c] !== S.p.owner[c];
+}
+
 // ---------------------------------------------------------------- moves
 
+/** Changes are {e, from, to} for edges and {c, from, to} for painted cells. */
+function valueOf(ch) {
+	return "e" in ch ? S.marks[ch.e] : S.paint[ch.c];
+}
+
+function setValue(ch, v) {
+	if ("e" in ch) S.marks[ch.e] = v;
+	else S.paint[ch.c] = v;
+}
+
 function applyChanges(changes, extendLast) {
-	const real = changes.filter((c) => S.marks[c.e] !== c.to).map((c) => ({ e: c.e, from: S.marks[c.e], to: c.to }));
+	const real = changes.filter((ch) => valueOf(ch) !== ch.to).map((ch) => ({ ...ch, from: valueOf(ch) }));
 	if (!real.length) return;
 	if (extendLast && S.pos > 0 && S.pos === S.history.length) {
 		S.history[S.pos - 1].push(...real);
@@ -135,20 +174,20 @@ function applyChanges(changes, extendLast) {
 		S.history.push(real);
 		S.pos++;
 	}
-	for (const c of real) S.marks[c.e] = c.to;
+	for (const ch of real) setValue(ch, ch.to);
 	afterChange();
 }
 
 function undo() {
 	if (S.pos === 0) return;
 	S.pos--;
-	for (const c of [...S.history[S.pos]].reverse()) S.marks[c.e] = c.from;
+	for (const ch of [...S.history[S.pos]].reverse()) setValue(ch, ch.from);
 	afterChange();
 }
 
 function redo() {
 	if (S.pos >= S.history.length) return;
-	for (const c of S.history[S.pos]) S.marks[c.e] = c.to;
+	for (const ch of S.history[S.pos]) setValue(ch, ch.to);
 	S.pos++;
 	afterChange();
 }
@@ -213,7 +252,10 @@ function buildBoard() {
 	svg.innerHTML =
 		`<g id="g-fill">${cells}</g><path class="grid" d="${grid}"/><g id="g-over-cells"></g>` +
 		`<g id="g-marks"></g><rect class="border" x="${PAD}" y="${PAD}" width="${w * CS}" height="${h * CS}"/>` +
-		`<g id="g-over-edges"></g><g id="g-centers">${centers}</g><g id="g-rings"></g>`;
+		`<g id="g-over-edges"></g><g id="g-centers">${centers}</g><g id="g-brush"></g><g id="g-rings"></g>`;
+	// Which center touches each cell.
+	S.centerOf = new Int32Array(w * h).fill(-1);
+	S.p.centers.forEach((_, k) => centerCells(k).forEach((c) => (S.centerOf[c] = k)));
 }
 
 /** Colors of completed galaxies: closed symmetric regions with one center. */
@@ -258,35 +300,64 @@ function galaxyColor(k) {
 	return `hsl(${(k * 137.508) % 360} 65% 62%)`;
 }
 
+/** Edges inside a galaxy the player already sees: between cells of one
+ * center, in a closed region, or painted the same color. They get a cross
+ * automatically. */
+function autoCrosses(owner) {
+	const auto = new Uint8Array(S.p.edges.length);
+	S.p.edges.forEach(([a, b], e) => {
+		const same =
+			(S.paint[a] >= 0 && S.paint[a] === S.paint[b]) ||
+			(owner[a] >= 0 && owner[a] === owner[b]) ||
+			(S.centerOf[a] >= 0 && S.centerOf[a] === S.centerOf[b]);
+		if (same) auto[e] = 1;
+	});
+	return auto;
+}
+
 function render() {
 	if (!S.p) return;
 	const owner = galaxyFills();
 	const rects = $("g-fill").children;
 	for (let c = 0; c < rects.length; c++) {
-		rects[c].style.fill = owner[c] >= 0 ? galaxyColor(owner[c]) : "transparent";
-		rects[c].style.fillOpacity = owner[c] >= 0 ? 0.42 : 0;
+		const k = S.paint[c] >= 0 ? S.paint[c] : owner[c];
+		rects[c].style.fill = k >= 0 ? galaxyColor(k) : "transparent";
+		rects[c].style.fillOpacity = k >= 0 ? 0.42 : 0;
 	}
+	const auto = autoCrosses(owner);
 	let marks = "";
 	S.marks.forEach((k, e) => {
-		if (!k) return;
+		if (!k && !auto[e]) return;
 		const [x1, y1, x2, y2] = edgeLine(e);
 		if (k === 1) marks += `<line class="wall" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
 		else {
 			const mx = (x1 + x2) / 2;
 			const my = (y1 + y2) / 2;
 			const d = CS * 0.09;
-			marks += `<path class="cross" d="M${mx - d} ${my - d}L${mx + d} ${my + d}M${mx + d} ${my - d}L${mx - d} ${my + d}"/>`;
+			marks += `<path class="cross${k ? "" : " auto"}" d="M${mx - d} ${my - d}L${mx + d} ${my + d}M${mx + d} ${my - d}L${mx - d} ${my + d}"/>`;
 		}
 	});
 	$("g-marks").innerHTML = marks;
+	let brush = "";
+	if (S.tool === "brush" && S.brush !== null) {
+		const [x, y] = centerXY(S.brush);
+		brush = `<circle cx="${x}" cy="${y}" r="${CS * 0.3}" style="fill:none;stroke:${galaxyColor(S.brush)};stroke-width:5"/>`;
+	}
+	$("g-brush").innerHTML = brush;
 	renderOverlay();
 	$("btn-undo").disabled = S.pos === 0;
 	$("btn-redo").disabled = S.pos >= S.history.length;
+	updateBrushBar();
 }
 
 function cellRect(c, color) {
 	const [r, cc] = cellRC(c);
 	return `<rect x="${PAD + cc * CS}" y="${PAD + r * CS}" width="${CS}" height="${CS}" style="fill:${color}"/>`;
+}
+
+function cellOutline(c, color) {
+	const [r, cc] = cellRC(c);
+	return `<rect x="${PAD + cc * CS + 3}" y="${PAD + r * CS + 3}" width="${CS - 6}" height="${CS - 6}" style="fill:none;stroke:${color};stroke-width:4"/>`;
 }
 
 function edgeMark(e, color, dashed, width) {
@@ -315,13 +386,21 @@ function renderOverlay() {
 		const h = o.hint;
 		if (o.level === 1) for (const c of h.area) cells += cellRect(c, css("--hint-area"));
 		if (o.level >= 2) {
-			edges += h.kind === 1 ? edgeMark(h.edge, css("--hint-edge"), true) : crossMark(h.edge, css("--hint-edge"));
+			const tg = h.target;
+			if (tg.type === "wall") edges += edgeMark(tg.edge, css("--hint-edge"), true);
+			else {
+				cells += cellRect(tg.cell, galaxyColor(tg.galaxy));
+				const [x, y] = centerXY(tg.galaxy);
+				rings += `<circle class="ring" cx="${x}" cy="${y}" r="${CS * 0.32}"/>`;
+			}
 		}
 		if (o.level >= 3 && o.nav.length) ({ cells, edges, rings } = stepOverlay(o, cells, edges, rings));
 	} else if (o && o.type === "tail") {
 		for (const e of o.edges) edges += edgeMark(e, css("--tail"), false, 9);
+		for (const c of o.cells) cells += cellOutline(c, css("--tail"));
 	} else if (o && o.type === "contra") {
-		for (const e of o.marks) edges += edgeMark(e, css("--contra"), false, 9);
+		for (const [e] of o.marks) edges += edgeMark(e, css("--contra"), false, 9);
+		for (const [c] of o.paints) cells += cellOutline(c, css("--contra"));
 		if (o.nav.length) ({ cells, edges, rings } = stepOverlay(o, cells, edges, rings));
 	} else if (o && o.type === "solution") {
 		S.p.walls.forEach((w, e) => w && S.marks[e] !== 1 && (edges += edgeMark(e, css("--accent"), true, 4)));
@@ -342,9 +421,15 @@ function badge(i) {
 
 function stepOverlay(o, cells, edges, rings) {
 	const { list, step: s } = current(o);
+	const conflict = s.kind === "contradiction";
 	for (const c of s.premise_cells) cells += cellRect(c, css("--premise"));
-	for (const c of s.cells) cells += cellRect(c, s.kind === "contradiction" ? "rgba(224,49,49,.45)" : css("--concl"));
-	for (const e of s.marks) edges += edgeMark(e, css("--used-mark"), false, 8);
+	if (!s.edges.length || conflict) {
+		for (const c of s.cells) cells += cellRect(c, conflict ? "rgba(224,49,49,.45)" : css("--concl"));
+	}
+	for (const e of s.premise_edges) edges += edgeMark(e, css("--accent"), true, 5);
+	for (const e of s.edges) edges += edgeMark(e, conflict ? css("--tail") : css("--accent"), false, 7);
+	for (const [e] of s.marks) edges += edgeMark(e, css("--used-mark"), false, 8);
+	for (const [c] of s.paints) cells += cellOutline(c, css("--used-mark"));
 	if (s.galaxy !== null && s.galaxy !== undefined) {
 		const [x, y] = centerXY(s.galaxy);
 		rings += `<circle class="ring" cx="${x}" cy="${y}" r="${CS * 0.32}"/>`;
@@ -391,14 +476,91 @@ function edgeAt(x, y, lim) {
 	return best ? best[1] : -1;
 }
 
+/** The cell at a board point, or -1. */
+function cellAt(x, y) {
+	const c = Math.floor((x - PAD) / CS);
+	const r = Math.floor((y - PAD) / CS);
+	return r >= 0 && c >= 0 && r < S.p.height && c < S.p.width ? r * S.p.width + c : -1;
+}
+
+/** The center within a third of a cell of a board point, or -1. */
+function centerAt(x, y) {
+	let best = -1;
+	let dist = CS * 0.34;
+	S.p.centers.forEach((_, k) => {
+		const [cx, cy] = centerXY(k);
+		const d = Math.hypot(cx - x, cy - y);
+		if (d < dist) [best, dist] = [k, d];
+	});
+	return best;
+}
+
+/** The cell symmetric to `c` about galaxy `k`'s center, or -1. */
+function mirrorCell(c, k) {
+	const [r2, c2] = S.p.centers[k];
+	const [r, cc] = cellRC(c);
+	const mr = r2 - r;
+	const mc = c2 - cc;
+	return mr >= 0 && mc >= 0 && mr < S.p.height && mc < S.p.width ? mr * S.p.width + mc : -1;
+}
+
+/** Changes painting `c` with `value` (a galaxy or -1), with its mirror. */
+function paintChanges(c, value) {
+	const out = [{ c, to: value }];
+	const k = value >= 0 ? value : S.paint[c];
+	if (S.sym && k >= 0) {
+		const m = mirrorCell(c, k);
+		// Erasing clears the mirror only if it has the same color.
+		if (m >= 0 && m !== c && (value >= 0 || S.paint[m] === k)) out.push({ c: m, to: value });
+	}
+	return out;
+}
+
+/** Brush tool: pick a color at a center or a colored cell, or paint. */
+function brushDown(x, y) {
+	const k = centerAt(x, y);
+	if (k >= 0) {
+		S.brush = S.brush === k ? null : k;
+		render();
+		return null;
+	}
+	const c = cellAt(x, y);
+	if (c < 0) return null;
+	if (S.brush === null) {
+		const owner = galaxyFills();
+		const picked = S.paint[c] >= 0 ? S.paint[c] : owner[c];
+		if (picked >= 0) {
+			S.brush = picked;
+			render();
+		} else toast(t("pick_color"));
+		return null;
+	}
+	const value = S.paint[c] === S.brush ? -1 : S.brush;
+	applyChanges(paintChanges(c, value), false);
+	return { value, last: c };
+}
+
 svg.addEventListener("pointerdown", (ev) => {
 	if (!S.p) return;
+	const { x, y } = toBoard(ev);
+	if (S.tool === "brush") {
+		ev.preventDefault();
+		const drag = brushDown(x, y);
+		if (drag) {
+			S.drag = { ...drag, id: ev.pointerId, brush: true };
+			try {
+				svg.setPointerCapture(ev.pointerId);
+			} catch (err) {
+				/* not supported: dragging still works inside the board */
+			}
+		}
+		return;
+	}
 	if (ev.pointerType !== "mouse") {
 		// Touch: a short tap toggles; moving or pinching is left to the browser.
 		S.tap = { x: ev.clientX, y: ev.clientY, id: ev.pointerId };
 		return;
 	}
-	const { x, y } = toBoard(ev);
 	const e = edgeAt(x, y, 0.3);
 	if (e < 0) return;
 	ev.preventDefault();
@@ -416,6 +578,13 @@ svg.addEventListener("pointerdown", (ev) => {
 svg.addEventListener("pointermove", (ev) => {
 	if (!S.drag || ev.pointerId !== S.drag.id) return;
 	const { x, y } = toBoard(ev);
+	if (S.drag.brush) {
+		const c = cellAt(x, y);
+		if (c < 0 || c === S.drag.last) return;
+		S.drag.last = c;
+		applyChanges(paintChanges(c, S.drag.value), true);
+		return;
+	}
 	const e = edgeAt(x, y, 0.25);
 	if (e < 0 || e === S.drag.last) return;
 	S.drag.last = e;
@@ -438,6 +607,7 @@ svg.addEventListener("pointercancel", () => {
 	S.drag = null;
 	S.tap = null;
 });
+
 svg.addEventListener("contextmenu", (ev) => ev.preventDefault());
 
 document.addEventListener("keydown", (ev) => {
@@ -484,12 +654,13 @@ function stepText(s) {
 			if (s.rule === "trial") return t(s.positive ? "r_trial_in" : "r_trial");
 			if (s.rule === "nowall" && !s.premise_cells.length) return t("r_nowall_geom");
 			if (s.rule === "symmetry" && isOtherCenterCell(s.premise_cells[0], s.galaxy)) return t("r_symmetry_center");
+			if (s.rule === "separate" && !s.premise_cells.length) return t("r_separate_geom");
 			return t("r_" + s.rule);
 		case "only":
 			return t(s.premise_steps.length ? "r_only" : "r_only_geom");
-		case "edge":
-			return t(s.rule === "wall" ? "r_edge_wall" : "r_edge_nowall");
 		default:
+			if (s.edges.length > 1) return t("r_contradiction_vertex");
+			if (s.edges.length === 1) return t("r_contradiction_edge");
 			return t("r_contradiction");
 	}
 }
@@ -544,8 +715,9 @@ $("panel").addEventListener("click", (ev) => {
 		renderOverlay();
 		refreshPanel();
 	} else if (act === "hint-apply") {
-		const h = o.hint;
-		applyChanges([{ e: h.edge, to: h.kind }], false);
+		const tg = o.hint.target;
+		if (tg.type === "wall") applyChanges([{ e: tg.edge, to: 1 }], false);
+		else applyChanges(paintChanges(tg.cell, tg.galaxy), false);
 	} else if (act === "rollback") {
 		const first = o.first;
 		while (S.pos > first) undo();
@@ -564,7 +736,7 @@ function onHint() {
 		refreshPanel();
 		return;
 	}
-	const r = api({ cmd: "hint", marks: currentMarks() });
+	const r = api(withMarks({ cmd: "hint" }));
 	if (r.error) return setPanel(() => `<p class="error">${esc(t("err_wasm", { msg: r.error }))}</p>`);
 	if (r.status === "errors") {
 		S.overlay = null;
@@ -587,7 +759,7 @@ function hintPanel() {
 	if (o.level === 1) {
 		html += `<p>${esc(t("hint_area"))}</p><p><button data-act="hint-next">${esc(t("hint_what"))}</button></p>`;
 	} else {
-		html += `<p><b>${esc(t(h.kind === 1 ? "hint_wall" : "hint_nowall"))}</b></p>`;
+		html += `<p><b>${esc(t(h.target.type === "wall" ? "hint_wall" : "hint_paint"))}</b></p>`;
 		if (o.level === 2) {
 			html += `<p><button data-act="hint-next">${esc(t("hint_why"))}</button> <button data-act="hint-apply">${esc(t("hint_apply"))}</button></p>`;
 		} else {
@@ -600,8 +772,10 @@ function hintPanel() {
 
 function onTail() {
 	if (!S.p) return;
+	// Wrong marks and wrong painted cells, as changes' keys.
 	const wrong = [];
-	S.marks.forEach((_, e) => isWrong(e) && wrong.push(e));
+	S.marks.forEach((_, e) => isWrong(e) && wrong.push((ch) => ch.e === e));
+	S.paint.forEach((_, c) => isWrongCell(c) && wrong.push((ch) => ch.c === c));
 	if (!wrong.length) {
 		S.overlay = null;
 		renderOverlay();
@@ -609,15 +783,16 @@ function onTail() {
 	}
 	// The move that set each wrong mark; imported marks count as before move 1.
 	let first = S.pos;
-	for (const e of wrong) {
+	for (const is of wrong) {
 		let i = S.pos - 1;
-		while (i >= 0 && !S.history[i].some((c) => c.e === e)) i--;
+		while (i >= 0 && !S.history[i].some(is)) i--;
 		first = Math.min(first, Math.max(i, 0));
 	}
 	const edges = new Set();
-	for (let i = first; i < S.pos; i++) for (const c of S.history[i]) edges.add(c.e);
-	for (const e of wrong) if (![...S.history.slice(0, S.pos)].some((m) => m.some((c) => c.e === e))) edges.add(e);
-	S.overlay = { type: "tail", edges: [...edges], first };
+	const cells = new Set();
+	for (let i = first; i < S.pos; i++) for (const ch of S.history[i]) ("e" in ch ? edges : cells).add("e" in ch ? ch.e : ch.c);
+	S.marks.forEach((_, e) => isWrong(e) && !S.history.slice(0, S.pos).some((m) => m.some((ch) => ch.e === e)) && edges.add(e));
+	S.overlay = { type: "tail", edges: [...edges], cells: [...cells], first };
 	renderOverlay();
 	setPanel(
 		() =>
@@ -629,19 +804,19 @@ function onTail() {
 function onContra() {
 	if (!S.p) return;
 	busy(t("thinking"), () => {
-		const r = api({ cmd: "contradiction", marks: currentMarks() });
+		const r = api(withMarks({ cmd: "contradiction" }));
 		if (r.error) return setPanel(() => `<p class="error">${esc(t("err_wasm", { msg: r.error }))}</p>`);
 		if (r.status === "consistent") {
 			S.overlay = null;
 			renderOverlay();
 			return setPanel(() => `<p>${esc(t("contra_none"))}</p>`);
 		}
-		S.overlay = { type: "contra", marks: r.marks, nav: explanation(r.steps), difficulty: r.difficulty };
+		S.overlay = { type: "contra", marks: r.marks, paints: r.paints, nav: explanation(r.steps), difficulty: r.difficulty };
 		renderOverlay();
 		setPanel(() => {
 			const o = S.overlay;
 			if (!o || o.type !== "contra") return "";
-			let html = `<p>${esc(t("contra_found", { n: o.marks.length }))}</p><p class="muted">${esc(t("hint_level", { level: levelName(o.difficulty) }))}</p>`;
+			let html = `<p>${esc(t("contra_found", { n: o.marks.length + o.paints.length }))}</p><p class="muted">${esc(t("hint_level", { level: levelName(o.difficulty) }))}</p>`;
 			html += o.nav.length ? stepsNav(o) : `<p>${esc(t("contra_search"))}</p>`;
 			return html;
 		});
@@ -719,7 +894,7 @@ $("more-solution").addEventListener("click", () => {
 $("more-reset").addEventListener("click", () => {
 	closeDialog($("dlg-more"));
 	if (!confirm(t("confirm_reset"))) return;
-	applyChanges(S.p.walls.map((_, e) => ({ e, to: 0 })), false);
+	applyChanges([...S.p.walls.map((_, e) => ({ e, to: 0 })), ...Array.from(S.paint, (_, c) => ({ c, to: -1 }))], false);
 });
 
 $("more-link").addEventListener("click", () => copy(S.p.puzzlink));
@@ -758,6 +933,25 @@ $("btn-redo").addEventListener("click", redo);
 $("btn-hint").addEventListener("click", onHint);
 $("btn-tail").addEventListener("click", onTail);
 $("btn-contra").addEventListener("click", onContra);
+$("btn-tool").addEventListener("click", () => {
+	S.tool = S.tool === "line" ? "brush" : "line";
+	applyTexts();
+	render();
+});
+$("brush-sym").addEventListener("change", () => {
+	S.sym = $("brush-sym").checked;
+	save();
+});
+
+function updateBrushBar() {
+	$("brushbar").hidden = S.tool !== "brush";
+	svg.classList.toggle("brush", S.tool === "brush");
+	const sw = $("brush-color");
+	sw.style.background = S.brush !== null ? galaxyColor(S.brush) : "transparent";
+	sw.style.borderStyle = S.brush !== null ? "solid" : "dashed";
+	$("brush-hint").textContent = t(S.brush !== null ? "brush_chosen" : "pick_color");
+}
+
 $("btn-mode").addEventListener("click", () => {
 	S.mode = S.mode === "wall" ? "cross" : "wall";
 	applyTexts();
@@ -776,6 +970,10 @@ function applyTexts() {
 	$("btn-lang").textContent = S.lang === "ru" ? "EN" : "RU";
 	$("btn-mode").textContent = t(S.mode === "wall" ? "mode_wall" : "mode_cross");
 	$("btn-mode").classList.toggle("on", S.mode === "cross");
+	$("btn-mode").hidden = S.tool === "brush";
+	$("btn-tool").classList.toggle("on", S.tool === "brush");
+	$("brush-sym").checked = S.sym;
+	if (S.p) updateBrushBar();
 	$("bm-code").value = BOOKMARKLET;
 	updateInfo();
 	refreshPanel();
@@ -794,6 +992,7 @@ async function main() {
 	if (saved) {
 		S.lang = saved.lang || "ru";
 		S.mode = saved.mode || "wall";
+		S.sym = saved.sym !== false;
 	} else if (!(navigator.language || "ru").startsWith("ru")) {
 		S.lang = "en";
 	}
@@ -807,7 +1006,7 @@ async function main() {
 		S.history = saved.history || [];
 		S.pos = 0;
 		while (S.pos < Math.min(saved.pos || 0, S.history.length)) {
-			for (const c of S.history[S.pos]) S.marks[c.e] = c.to;
+			for (const ch of S.history[S.pos]) setValue(ch, ch.to);
 			S.pos++;
 		}
 		render();

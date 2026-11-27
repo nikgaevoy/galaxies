@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 
 use galaxies::{
-	assist::{self, ContradictionOutcome, Difficulty, HintOutcome, Step, StepKind},
+	assist::{self, ContradictionOutcome, Difficulty, HintOutcome, Step, StepKind, Target},
 	engine::{Mark, MarkKind, Rule},
 	formats,
 	generate,
@@ -92,19 +92,46 @@ fn with_loaded(f: impl FnOnce(&Loaded) -> Result<Value, String>) -> Result<Value
 	LOADED.with_borrow(|l| f(l.as_ref().ok_or("no puzzle loaded")?))
 }
 
+/// The player's marks: `marks` as `[edge, 1 wall | 2 cross]`, `paints` as
+/// `[cell, galaxy]`.
 fn marks(req: &Value) -> Result<Vec<Mark>, String> {
-	let list = req["marks"].as_array().ok_or("no marks")?;
-	list.iter()
-		.map(|m| {
-			let edge = m[0].as_u64().ok_or("bad mark")? as usize;
-			let kind = match m[1].as_u64() {
-				Some(1) => MarkKind::Wall,
-				Some(2) => MarkKind::NoWall,
-				_ => return Err("bad mark kind".to_string()),
-			};
-			Ok(Mark { edge, kind })
+	let mut out = Vec::new();
+	for m in req["marks"].as_array().ok_or("no marks")? {
+		let edge = m[0].as_u64().ok_or("bad mark")? as usize;
+		let kind = match m[1].as_u64() {
+			Some(1) => MarkKind::Wall,
+			Some(2) => MarkKind::NoWall,
+			_ => return Err("bad mark kind".to_string()),
+		};
+		out.push(Mark::Edge { edge, kind });
+	}
+	if let Some(paints) = req["paints"].as_array() {
+		for m in paints {
+			let cell = m[0].as_u64().ok_or("bad paint")? as usize;
+			let galaxy = m[1].as_u64().ok_or("bad paint")? as usize;
+			out.push(Mark::Paint { cell, galaxy });
+		}
+	}
+	Ok(out)
+}
+
+/// Marks as JSON: `{"marks": [[edge, kind]], "paints": [[cell, galaxy]]}`.
+fn marks_json(marks: &[Mark]) -> Value {
+	let edges: Vec<(usize, u8)> = marks
+		.iter()
+		.filter_map(|m| match *m {
+			Mark::Edge { edge, kind } => Some((edge, mark_kind(kind))),
+			_ => None,
 		})
-		.collect()
+		.collect();
+	let paints: Vec<(usize, usize)> = marks
+		.iter()
+		.filter_map(|m| match *m {
+			Mark::Paint { cell, galaxy } => Some((cell, galaxy)),
+			_ => None,
+		})
+		.collect();
+	json!({ "marks": edges, "paints": paints })
 }
 
 fn load(input: &str) -> Result<Value, String> {
@@ -123,7 +150,7 @@ fn load(input: &str) -> Result<Value, String> {
 		"walls": (0..p.num_edges()).map(|e| solution.is_wall(&p, e)).collect::<Vec<_>>(),
 		"owner": solution.owner,
 		"unique": unique,
-		"marks": parsed.marks.iter().map(|m| (m.edge, mark_kind(m.kind))).collect::<Vec<_>>(),
+		"marks": marks_json(&parsed.marks)["marks"],
 		"code": formats::to_code(&p, &[]),
 		"puzzlink": formats::to_puzzlink(&p),
 		"task": parsed.task.unwrap_or_else(|| formats::to_site_task(&p)),
@@ -173,6 +200,10 @@ fn rule_name(r: Rule) -> &'static str {
 		Rule::Wall => "wall",
 		Rule::NoWall => "nowall",
 		Rule::Region => "region",
+		Rule::Separate => "separate",
+		Rule::Join => "join",
+		Rule::Vertex => "vertex",
+		Rule::Mark => "mark",
 		Rule::Assumption => "assumption",
 		Rule::Trial => "trial",
 	}
@@ -182,18 +213,20 @@ fn step_json(s: &Step) -> Value {
 	let (kind, rule) = match s.kind {
 		StepKind::Rule(r) => ("rule", rule_name(r)),
 		StepKind::Only => ("only", ""),
-		StepKind::Edge(MarkKind::Wall) => ("edge", "wall"),
-		StepKind::Edge(MarkKind::NoWall) => ("edge", "nowall"),
 		StepKind::Contradiction => ("contradiction", ""),
 	};
+	let marks = marks_json(&s.marks);
 	json!({
 		"kind": kind,
 		"rule": rule,
 		"galaxy": s.galaxy,
 		"positive": s.positive,
 		"cells": s.cells,
+		"edges": s.edges,
 		"premise_cells": s.premise_cells,
-		"marks": s.marks,
+		"premise_edges": s.premise_edges,
+		"marks": marks["marks"],
+		"paints": marks["paints"],
 		"inner": s.inner.iter().map(step_json).collect::<Vec<_>>(),
 		"premise_steps": s.premise_steps,
 	})
@@ -203,25 +236,34 @@ fn hint(l: &Loaded, marks: &[Mark]) -> Value {
 	match assist::hint(&l.puzzle, &l.solution, marks) {
 		HintOutcome::Errors => json!({ "status": "errors" }),
 		HintOutcome::Done => json!({ "status": "done" }),
-		HintOutcome::Hint(h) => json!({
-			"status": "hint",
-			"difficulty": difficulty_name(h.difficulty),
-			"edge": h.edge,
-			"kind": mark_kind(h.kind),
-			"area": h.area,
-			"steps": h.steps.iter().map(step_json).collect::<Vec<_>>(),
-		}),
+		HintOutcome::Hint(h) => {
+			let target = match h.target {
+				Target::Wall(edge) => json!({ "type": "wall", "edge": edge }),
+				Target::Paint(cell, galaxy) => json!({ "type": "paint", "cell": cell, "galaxy": galaxy }),
+			};
+			json!({
+				"status": "hint",
+				"difficulty": difficulty_name(h.difficulty),
+				"target": target,
+				"area": h.area,
+				"steps": h.steps.iter().map(step_json).collect::<Vec<_>>(),
+			})
+		}
 	}
 }
 
 fn contradiction(l: &Loaded, marks: &[Mark]) -> Value {
 	match assist::contradiction(&l.puzzle, &l.solution, marks) {
 		ContradictionOutcome::Consistent => json!({ "status": "consistent" }),
-		ContradictionOutcome::Contradiction { marks, steps, difficulty } => json!({
-			"status": "contradiction",
-			"marks": marks,
-			"difficulty": difficulty_name(difficulty),
-			"steps": steps.iter().map(step_json).collect::<Vec<_>>(),
-		}),
+		ContradictionOutcome::Contradiction { marks, steps, difficulty } => {
+			let set = marks_json(&marks);
+			json!({
+				"status": "contradiction",
+				"marks": set["marks"],
+				"paints": set["paints"],
+				"difficulty": difficulty_name(difficulty),
+				"steps": steps.iter().map(step_json).collect::<Vec<_>>(),
+			})
+		}
 	}
 }

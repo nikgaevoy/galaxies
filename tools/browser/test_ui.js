@@ -68,13 +68,29 @@ async function run(browser, name, contextOptions, scale) {
 	check((await page.locator("#g-over-cells rect").count()) > 0, `${name}: hint level 1 highlights an area`);
 	await page.screenshot({ path: `${out}/${name}-hint1.png` });
 	await page.click("#btn-hint");
-	check((await page.locator("#g-over-edges *").count()) > 0, `${name}: hint level 2 shows the edge`);
+	check((await page.locator("#g-over-edges *, #g-over-cells rect").count()) > 0, `${name}: hint level 2 shows the target`);
 	await page.click("#btn-hint");
 	check((await page.locator("#panel").innerText()).length > 20, `${name}: hint level 3 explains`);
 	await page.screenshot({ path: `${out}/${name}-hint3.png` });
 	const hint = await page.evaluate(() => S.overlay.hint);
 	await page.click("#panel [data-act='hint-apply']");
-	check((await page.evaluate((h) => S.marks[h.edge] === h.kind, hint)), `${name}: applying the hint places it`);
+	const applied = await page.evaluate((h) => (h.target.type === "wall" ? S.marks[h.target.edge] === 1 : S.paint[h.target.cell] === h.target.galaxy), hint);
+	check(applied, `${name}: applying the hint places it (${hint.target.type})`);
+	const kinds = await page.evaluate(() => {
+		// No hint suggests a cross, and no hint is about a cell the player already sees.
+		const seen = new Set();
+		const marks = currentMarks();
+		for (let i = 0; i < 40; i++) {
+			const h = api({ cmd: "hint", marks, paints: [] });
+			if (h.status !== "hint") break;
+			seen.add(h.target.type);
+			if (h.target.type === "paint" && S.centerOf[h.target.cell] === h.target.galaxy) return "center";
+			if (h.target.type === "wall") marks.push([h.target.edge, 1]);
+			else break;
+		}
+		return [...seen].join(",");
+	});
+	check(kinds !== "center" && !kinds.includes("cross"), `${name}: hints are walls or paints, never visible cells (${kinds})`);
 	// Take hints until one follows from earlier facts, and open one of them.
 	let why = 0;
 	for (let i = 0; i < 25 && !why; i++) {
@@ -93,9 +109,12 @@ async function run(browser, name, contextOptions, scale) {
 	while (await page.evaluate(() => S.pos > 2)) await page.click("#btn-undo");
 
 	// A wrong mark, then more marks: the tail starts at the wrong one.
-	const wrongEdge = walls.findIndex((w, e) => !w && e !== openEdge && e !== hint.edge);
+	const markedNow = await page.evaluate(() => Array.from(S.marks));
+	const S_marked = (e) => markedNow[e] !== 0;
+	const hintEdge = hint.target.type === "wall" ? hint.target.edge : -1;
+	const wrongEdge = walls.findIndex((w, e) => !w && e !== openEdge && e !== hintEdge && !S_marked(e));
 	await click(wrongEdge);
-	const rightEdges = walls.map((w, e) => (w && e !== hint.edge ? e : -1)).filter((e) => e >= 0).slice(0, 3);
+	const rightEdges = walls.map((w, e) => (w && e !== hintEdge && !S_marked(e) ? e : -1)).filter((e) => e >= 0).slice(0, 3);
 	for (const e of rightEdges) await click(e);
 	await page.click("#btn-tail");
 	const tail = await page.evaluate(() => S.overlay && S.overlay.type === "tail" && S.overlay.edges.length);
@@ -104,7 +123,7 @@ async function run(browser, name, contextOptions, scale) {
 
 	await page.click("#btn-contra");
 	await page.waitForFunction(() => S.overlay && S.overlay.type === "contra", null, { timeout: 10000 });
-	const contra = await page.evaluate(() => S.overlay.marks);
+	const contra = await page.evaluate(() => S.overlay.marks.map(([e]) => e));
 	check(contra.length >= 1 && contra.includes(await page.evaluate(() => 0) + wrongEdge), `${name}: contradiction includes the wrong mark (${contra})`);
 	await page.screenshot({ path: `${out}/${name}-contra.png` });
 
@@ -123,6 +142,60 @@ async function run(browser, name, contextOptions, scale) {
 	check((await page.evaluate(() => isSolved())), `${name}: solution solves`);
 	check((await page.locator("#panel").innerText()).includes("🎉"), `${name}: win message`);
 	await page.screenshot({ path: `${out}/${name}-solved.png` });
+
+	// Brush: pick a color at a center, paint a cell and its mirror, see crosses.
+	await page.click("#btn-more");
+	await page.click("#more-reset");
+	await page.click("#btn-tool");
+	check(await page.locator("#brushbar").isVisible(), `${name}: brush bar shown`);
+	const plan = await page.evaluate(() => {
+		// A galaxy with a non-center cell whose mirror is another cell.
+		for (let c = 0; c < S.p.owner.length; c++) {
+			const k = S.p.owner[c];
+			const m = mirrorCell(c, k);
+			if (S.centerOf[c] < 0 && m >= 0 && m !== c) return { k, c, m };
+		}
+		return null;
+	});
+	const pointOf = (what) =>
+		page.evaluate((w) => {
+			const [x, y] = w.center !== undefined ? centerXY(w.center) : [PAD + ((w.cell % S.p.width) + 0.5) * CS, PAD + (Math.floor(w.cell / S.p.width) + 0.5) * CS];
+			const pt = svg.createSVGPoint();
+			pt.x = x;
+			pt.y = y;
+			const p = pt.matrixTransform(svg.getScreenCTM());
+			return { x: p.x, y: p.y };
+		}, what);
+	const tapAt = async (pt) => (touch ? page.touchscreen.tap(pt.x, pt.y) : page.mouse.click(pt.x, pt.y));
+	await tapAt(await pointOf({ center: plan.k }));
+	check((await page.evaluate(() => S.brush)) === plan.k, `${name}: tapping a center picks its color`);
+	await tapAt(await pointOf({ cell: plan.c }));
+	const painted = await page.evaluate((pl) => [S.paint[pl.c], S.paint[pl.m]], plan);
+	check(painted[0] === plan.k && painted[1] === plan.k, `${name}: painting also paints the mirror cell (${painted})`);
+	check((await page.locator("#board .cross.auto").count()) > 0, `${name}: crosses appear automatically`);
+	await page.screenshot({ path: `${out}/${name}-brush.png` });
+	// A wrong paint shows up in the tail and the contradiction.
+	const wrongPaint = await page.evaluate(() => {
+		for (let c = 0; c < S.p.owner.length; c++) {
+			if (S.paint[c] >= 0 || S.centerOf[c] >= 0) continue;
+			for (let k = 0; k < S.p.centers.length; k++) if (k !== S.p.owner[c] && mirrorCell(c, k) >= 0) return { c, k };
+		}
+		return null;
+	});
+	await tapAt(await pointOf({ center: wrongPaint.k }));
+	await page.click("#brush-sym");
+	await tapAt(await pointOf({ cell: wrongPaint.c }));
+	check((await page.evaluate((w) => S.paint[w.c] === w.k, wrongPaint)), `${name}: wrong paint placed`);
+	await page.click("#btn-tail");
+	check((await page.evaluate((w) => S.overlay && S.overlay.cells.includes(w.c), wrongPaint)), `${name}: the tail shows the wrong paint`);
+	await page.click("#btn-contra");
+	await page.waitForFunction(() => S.overlay && S.overlay.type === "contra", null, { timeout: 10000 });
+	check((await page.evaluate((w) => S.overlay.paints.some(([c]) => c === w.c), wrongPaint)), `${name}: the contradiction includes the wrong paint`);
+	await page.screenshot({ path: `${out}/${name}-brush-contra.png` });
+	await page.click("#brush-sym");
+	await page.click("#btn-tool");
+	await page.click("#btn-more");
+	await page.click("#more-solution");
 
 	// Language switch.
 	const before = await page.locator("#btn-hint").innerText();

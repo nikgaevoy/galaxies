@@ -162,6 +162,15 @@ button.primary {
 	stroke-linecap: round;
 }
 
+#board .cross.auto {
+	opacity: 0.45;
+}
+
+#board.brush {
+	touch-action: pinch-zoom;
+	cursor: crosshair;
+}
+
 #board .center {
 	fill: #fff;
 	stroke: #111;
@@ -338,4 +347,22 @@ dialog input[type="number"] {
 	font-weight: bold;
 	text-align: center;
 	vertical-align: 1px;
+}
+
+#brushbar {
+	align-items: center;
+}
+
+.brush-swatch {
+	display: inline-block;
+	width: 28px;
+	height: 28px;
+	border-radius: 6px;
+	border: 2px dashed var(--border);
+}
+
+label.check {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 }

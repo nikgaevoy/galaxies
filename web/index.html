@@ -18,8 +18,15 @@
 	<button id="btn-undo" data-t-title="undo">↶</button>
 	<button id="btn-redo" data-t-title="redo">↷</button>
 	<button id="btn-mode" data-t-title="mode_title"></button>
+	<button id="btn-tool" data-t="brush" data-t-title="brush_title"></button>
 	<span class="grow"></span>
 	<button id="btn-more" data-t="more"></button>
+</div>
+<div class="bar" id="brushbar" hidden>
+	<span id="brush-color" class="brush-swatch"></span>
+	<span id="brush-hint" class="muted"></span>
+	<span class="grow"></span>
+	<label class="check"><input type="checkbox" id="brush-sym"> <span data-t="symmetric"></span></label>
 </div>
 
 <div id="board-wrap"><svg id="board" xmlns="http://www.w3.org/2000/svg"></svg></div>
