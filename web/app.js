@@ -634,13 +634,15 @@ function mirrorCell(c, k) {
 
 /** Changes painting `c` with `value` (a galaxy or -1), with its mirror. */
 function paintChanges(c, value) {
+	// Cells of centers keep their center's color.
+	if (S.centerOf[c] >= 0) return [];
 	const out = [{ c, to: value }];
 	if (value === Q) return out;
 	const k = value >= 0 ? value : S.paint[c];
 	if (S.sym && k >= 0) {
 		const m = mirrorCell(c, k);
 		// Erasing clears the mirror only if it has the same color.
-		if (m >= 0 && m !== c && (value >= 0 || S.paint[m] === k)) out.push({ c: m, to: value });
+		if (m >= 0 && m !== c && S.centerOf[m] < 0 && (value >= 0 || S.paint[m] === k)) out.push({ c: m, to: value });
 	}
 	return out;
 }
@@ -765,14 +767,14 @@ function pickBrush(k) {
 /** Brush tool: pick a color at a center or a colored cell, or paint (or
  * erase, with `erase`). */
 function brushDown(x, y, erase) {
-	const k = centerAt(x, y);
-	if (k >= 0) {
-		// Picking the chosen color again just repaints its center's cells.
-		pickBrush(k);
-		return null;
-	}
 	const c = cellAt(x, y);
 	if (c < 0) return null;
+	// A cell of a center is never another color: a tap on it means the
+	// center. Picking the chosen color again just repaints its cells.
+	if (S.centerOf[c] >= 0) {
+		pickBrush(S.centerOf[c]);
+		return null;
+	}
 	if (erase) return S.paint[c] >= 0 ? { value: -1, last: c, first: paintChanges(c, -1) } : null;
 	if (S.brush === null) {
 		const owner = galaxyFills();
@@ -846,8 +848,8 @@ function hover(ev) {
 			const [x1, y1, x2, y2] = edgeLine(e);
 			shape = `<line class="hover" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
 		}
-	} else if (S.tool === "brush" && centerAt(x, y) >= 0) {
-		const k = centerAt(x, y);
+	} else if (S.tool === "brush" && cellAt(x, y) >= 0 && S.centerOf[cellAt(x, y)] >= 0) {
+		const k = S.centerOf[cellAt(x, y)];
 		key = "k" + k;
 		const [cx, cy] = centerXY(k);
 		shape = `<circle class="hover" cx="${cx}" cy="${cy}" r="${CS * 0.27}" style="stroke-width:4"/>`;

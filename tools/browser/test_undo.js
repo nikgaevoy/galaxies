@@ -134,10 +134,16 @@ async function run(browser, name, contextOptions) {
 	await expectMove("painting a cell and its mirror");
 	{
 		const stroke = await page.evaluate((pl) => {
+			// Two neighboring cells free to paint (not of a center).
 			const w = S.p.width;
-			const r = Math.floor(pl.c / w);
-			const row = [0, 1, 2, 3, 4].map((c) => r * w + c).filter((c) => c !== pl.c && c !== pl.m && S.paint[c] < 0);
-			return row.slice(0, 2);
+			const free = (c) => c !== pl.c && c !== pl.m && S.paint[c] < 0 && S.centerOf[c] < 0;
+			const n = S.p.owner.length;
+			for (let c = 0; c < n; c++) {
+				if (c % w < w - 1 && free(c) && free(c + 1)) return [c, c + 1];
+				if (c + w < n && free(c) && free(c + w)) return [c, c + w];
+			}
+			// Two free cells in one row: the drag skips the centers' cells between.
+			for (let c = 0; c < n; c++) for (let d = c + 2; d < n && Math.floor(d / w) === Math.floor(c / w); d++) if (free(c) && free(d)) return [c, d];
 		}, plan);
 		const pts = [];
 		for (const c of stroke) pts.push(await cellPt(c));

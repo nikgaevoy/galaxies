@@ -79,7 +79,13 @@ async function run(browser, name, contextOptions) {
 	});
 	await page.evaluate(() => pickBrush(5));
 	await tap(offDot);
-	check((await page.evaluate(() => [S.paint[1], S.brush].join())) === "5,5", `${name}: a tap off the dot paints the center's cell`);
+	check((await page.evaluate(() => [S.paint[1], S.brush].join())) === "0,0", `${name}: a tap anywhere in a center's cell picks that center's color`);
+	// Painting never recolors a center's cell, directly or as a mirror.
+	await page.evaluate(() => {
+		pickBrush(5);
+		applyChanges(paintChanges(1, 5), false);
+	});
+	check((await page.evaluate(() => S.paint[1])) === 0, `${name}: a center's cell keeps its color`);
 	const dot = await page.evaluate(() => {
 		const [x, y] = centerXY(0);
 		const pt = svg.createSVGPoint();
@@ -89,8 +95,7 @@ async function run(browser, name, contextOptions) {
 		return { x: p.x, y: p.y };
 	});
 	await tap(dot);
-	check((await page.evaluate(() => [S.paint[1], S.brush].join())) === "0,0", `${name}: a tap on the dot picks its color (and repaints its cell)`);
-	await page.click("#btn-undo");
+	check((await page.evaluate(() => [S.paint[1], S.brush].join())) === "0,0", `${name}: a tap on the dot picks its color too`);
 	await page.click("#btn-undo");
 	await page.evaluate(() => pickBrush(5));
 
