@@ -7,6 +7,16 @@ const TEXTS = {
 		tool_wall_title: "Касание ребра ставит стену (W)",
 		tool_cross_title: "Касание ребра ставит крестик: стены нет (X)",
 		tool_brush_title: "Раскраска клеток в цвета галактик (B)",
+		tool_sym: "Оси",
+		tool_sym_title: "Показать клетки, симметричные выбранной, для всех незаконченных галактик (S)",
+		sym_hint: "Коснитесь клетки: пунктир через центры незаконченных галактик ведёт к её симметричным клеткам.",
+		mirror_walls: "Отразить стены",
+		mirror_walls_title: "Достроить стены, симметричные стенам вокруг клеток выбранного цвета",
+		outline: "Обвести",
+		outline_title: "Поставить стены по всей границе клеток выбранного цвета (если они связны)",
+		nothing_to_add: "Добавлять нечего.",
+		not_connected: "Клетки этого цвета не связны — сначала докрасьте область.",
+		gen_holes: "Галактики с дырами",
 		rules_title: "Правила и управление",
 		rules_heading: "Galaxies: правила и управление",
 		auto_wall: "Эта стена следует из раскраски — снимите покраску, чтобы её убрать.",
@@ -18,11 +28,13 @@ const TEXTS = {
 			"<li>Галактика — связная область.</li></ul>" +
 			"<h3>Управление</h3><ul>" +
 			"<li><b>Стена</b> — коснитесь ребра между клетками. <b>Крестик</b> отмечает, что стены нет. Мышью можно вести по нескольким рёбрам; правая кнопка ставит другое из двух.</li>" +
-			"<li><b>Кисть</b> — коснитесь центра: выбран его цвет, а клетки центра покрасятся сами. Красьте клетки касанием или протягиванием; повторное касание (или правая кнопка) стирает. «Симметрично» красит и симметричную клетку.</li>" +
+			"<li><b>Кисть</b> — коснитесь центра: выбран его цвет, а клетки центра покрасятся сами. Красьте клетки касанием (мышью можно и протягиванием); повторное касание (или правая кнопка) стирает. «Симметрично» красит и симметричную клетку.</li>" +
+			"<li>«Отразить стены» достраивает стены, симметричные стенам вокруг клеток выбранного цвета; «Обвести» ставит стены по всей границе этих клеток, если они связны. На телефоне кисть красит только касанием, так что доску можно прокручивать.</li>" +
+			"<li><b>Оси</b> — коснитесь клетки: пунктирные линии через центры незаконченных галактик покажут её симметричные клетки (тусклые — если там уже другой цвет).</li>" +
 			"<li>Кнопка «?» на панели кисти ставит в клетку знак вопроса вместо цвета — пометка «про эту клетку важно понять». Подсказка в первую очередь говорит о таких клетках (среди одинаково лёгких выводов).</li>" +
 			"<li>Между клетками разных цветов стены появляются сами и исчезают, если снять покраску; стены, поставленные вручную, остаются.</li>" +
 			"<li>Рёбра внутри центра не нажимаются: стены там не бывает.</li>" +
-			"<li>Отмена и повтор — стрелки или Ctrl+Z / Ctrl+Y. Клавиши W, X, B — стена, крестик, кисть; H — подсказка.</li></ul>" +
+			"<li>Отмена и повтор — стрелки или Ctrl+Z / Ctrl+Y. Клавиши W, X, B, S — стена, крестик, кисть, оси; H — подсказка.</li></ul>" +
 			"<h3>Помощь</h3><ul>" +
 			"<li><b>Подсказка</b> — по шагам: куда смотреть, что следует, почему.</li>" +
 			"<li><b>Хвост ошибок</b> — первый неверный ход и все ходы после него.</li>" +
@@ -134,6 +146,16 @@ const TEXTS = {
 		tool_wall_title: "A tap on an edge places a wall (W)",
 		tool_cross_title: "A tap on an edge places a cross: no wall (X)",
 		tool_brush_title: "Paint cells in galaxy colors (B)",
+		tool_sym: "Mirror",
+		tool_sym_title: "Show the cells symmetric to a cell for all unfinished galaxies (S)",
+		sym_hint: "Tap a cell: dashed lines through the centers of unfinished galaxies lead to its mirror cells.",
+		mirror_walls: "Mirror walls",
+		mirror_walls_title: "Add the walls symmetric to those around the cells of the chosen color",
+		outline: "Outline",
+		outline_title: "Put walls along the whole border of the cells of the chosen color (if connected)",
+		nothing_to_add: "Nothing to add.",
+		not_connected: "The cells of this color are not connected: paint the area first.",
+		gen_holes: "Galaxies with holes",
 		rules_title: "Rules and controls",
 		rules_heading: "Galaxies: rules and controls",
 		auto_wall: "This wall comes from your painting: erase the paint to remove it.",
@@ -145,11 +167,13 @@ const TEXTS = {
 			"<li>A galaxy is connected.</li></ul>" +
 			"<h3>Controls</h3><ul>" +
 			"<li><b>Wall</b>: tap an edge between cells. A <b>cross</b> marks that there is no wall. With a mouse you can drag along several edges; the right button places the other mark.</li>" +
-			"<li><b>Brush</b>: tap a center to pick its color; the center's cells are painted at once. Paint cells by tapping or dragging; tap again (or use the right button) to erase. “Symmetric” paints the mirror cell too.</li>" +
+			"<li><b>Brush</b>: tap a center to pick its color; the center's cells are painted at once. Paint cells by tapping (with a mouse, also by dragging); tap again (or use the right button) to erase. “Symmetric” paints the mirror cell too.</li>" +
+			"<li>“Mirror walls” adds the walls symmetric to those around the cells of the chosen color; “Outline” walls in the whole border of those cells if they are connected. On a phone the brush paints by taps only, so the board can be scrolled.</li>" +
+			"<li><b>Mirror</b>: tap a cell; dashed lines through the centers of unfinished galaxies show its mirror cells (dim where another color is already there).</li>" +
 			"<li>The “?” button on the brush bar puts a question mark in a cell instead of a color: “I want to understand this cell”. Hints talk about such cells first (among equally easy deductions).</li>" +
 			"<li>Walls appear by themselves between cells of different colors and go away when you erase the paint; walls you placed by hand stay.</li>" +
 			"<li>Edges inside a center can't be clicked: there is never a wall there.</li>" +
-			"<li>Undo and redo: the arrows or Ctrl+Z / Ctrl+Y. Keys W, X, B: wall, cross, brush; H: hint.</li></ul>" +
+			"<li>Undo and redo: the arrows or Ctrl+Z / Ctrl+Y. Keys W, X, B, S: wall, cross, brush, mirror; H: hint.</li></ul>" +
 			"<h3>Help</h3><ul>" +
 			"<li><b>Hint</b>, step by step: where to look, what follows, why.</li>" +
 			"<li><b>Error tail</b>: the first wrong move and every move after it.</li>" +

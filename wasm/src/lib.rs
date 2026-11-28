@@ -85,7 +85,8 @@ fn handle(req: &Value) -> Result<Value, String> {
 			if !(2..=30).contains(&w) || !(2..=30).contains(&h) {
 				return Err("size must be from 2 to 30".into());
 			}
-			let p = generate::generate(w, h, level, seed);
+			let holes = req["holes"].as_bool().unwrap_or(false);
+			let p = generate::generate_with(w, h, level, seed, generate::Options { holes, ..generate::Options::default() });
 			load(&formats::to_code(&p, &[]))
 		}
 		other => Err(format!("unknown command {other:?}")),

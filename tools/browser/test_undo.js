@@ -154,8 +154,16 @@ async function run(browser, name, contextOptions) {
 			await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 		} else await drag(pts);
 		const painted = await page.evaluate((cs) => cs.map((c) => S.paint[c]), stroke);
-		check(painted.every((k) => k >= 0), `${name}: the stroke paints every cell it passes (${painted})`);
-		await expectMove("a brush stroke");
+		if (touch) {
+			// A finger moving over the board scrolls; only taps paint.
+			check(painted.every((k) => k < 0) && (await hist())[0] === snaps.length - 1, `${name}: a finger stroke does not paint (${painted})`);
+			await tap(await cellPt(stroke[0]));
+			check((await page.evaluate((c) => S.paint[c], stroke[0])) >= 0, `${name}: a tap paints`);
+			await expectMove("a tap with the brush");
+		} else {
+			check(painted.every((k) => k >= 0), `${name}: the stroke paints every cell it passes (${painted})`);
+			await expectMove("a brush stroke");
+		}
 	}
 	await tap(await cellPt(plan.c));
 	const erased = await page.evaluate((pl) => [S.paint[pl.c], S.paint[pl.m]], plan);

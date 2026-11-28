@@ -102,8 +102,19 @@ button svg {
 	border: none;
 	border-radius: 0;
 	display: inline-flex;
+	flex-direction: column;
 	align-items: center;
-	gap: 5px;
+	gap: 1px;
+	padding: 4px 10px;
+	min-width: 62px;
+	font-size: 12px;
+	line-height: 1.1;
+}
+
+.seg button svg {
+	width: 18px;
+	height: 18px;
+	vertical-align: 0;
 }
 
 .seg button + button {
@@ -179,6 +190,8 @@ button.primary {
 
 #board .cell {
 	fill: transparent;
+	/* No seams between neighboring translucent cells. */
+	shape-rendering: crispEdges;
 }
 
 #board .grid {
@@ -211,7 +224,7 @@ button.primary {
 }
 
 #board.brush {
-	touch-action: pinch-zoom;
+	touch-action: manipulation;
 	cursor: crosshair;
 }
 
@@ -399,8 +412,14 @@ dialog input[type="number"] {
 	vertical-align: 1px;
 }
 
-#brushbar {
+#brushbar .bar {
 	align-items: center;
+	margin-bottom: 0;
+}
+
+#brush-hint,
+#symbar {
+	margin: 2px 0 6px;
 }
 
 .brush-swatch {
@@ -429,4 +448,14 @@ label.check {
 
 #rules-text li {
 	margin: 3px 0;
+}
+
+#board.solved .grid {
+	display: none;
+}
+
+#board .symline {
+	stroke-width: 2.5;
+	stroke-dasharray: 5 4;
+	fill: none;
 }

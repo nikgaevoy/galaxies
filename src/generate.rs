@@ -64,11 +64,32 @@ struct Shape {
 /// `target` difficulty as a bounded number of attempts gets. A `Search`
 /// target asks for the hardest puzzle found.
 pub fn generate(width: usize, height: usize, target: Difficulty, seed: u64) -> Puzzle {
-	generate_with_effort(width, height, target, seed, 1)
+	generate_with(width, height, target, seed, Options::default())
+}
+
+/// Generator settings.
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+	/// Times as many attempts at a `Search` target.
+	pub effort: usize,
+	/// Whether a galaxy may surround other galaxies (have holes).
+	pub holes: bool,
+}
+
+impl Default for Options {
+	fn default() -> Self {
+		Options { effort: 1, holes: true }
+	}
 }
 
 /// [`generate`] with `effort` times as many attempts at a `Search` target.
 pub fn generate_with_effort(width: usize, height: usize, target: Difficulty, seed: u64, effort: usize) -> Puzzle {
+	generate_with(width, height, target, seed, Options { effort, ..Options::default() })
+}
+
+/// [`generate`] with settings.
+pub fn generate_with(width: usize, height: usize, target: Difficulty, seed: u64, options: Options) -> Puzzle {
+	let effort = options.effort;
 	let mut rng = Rng::new(seed);
 	let cells = width * height;
 	// Attempts take milliseconds; bound them by the size of the grid.
@@ -95,6 +116,9 @@ pub fn generate_with_effort(width: usize, height: usize, target: Difficulty, see
 		let Some((p, owner)) = attempt_puzzle(width, height, shape, &mut rng) else {
 			continue;
 		};
+		if !options.holes && (0..p.num_galaxies()).any(|k| has_hole(width, height, &owner, k)) {
+			continue;
+		}
 		let (d, trials) = assist::rate_detail(&p);
 		let singles = singles(&p, &owner) as i64;
 		let score = if target == Difficulty::Search {
@@ -127,6 +151,40 @@ fn attempt_puzzle(width: usize, height: usize, shape: Shape, rng: &mut Rng) -> O
 	let mut centers = Vec::new();
 	fill(width, height, &mut owner, &mut centers, shape, rng);
 	make_unique(width, height, centers, owner, shape, rng)
+}
+
+/// Whether galaxy `k` surrounds cells of other galaxies: some cell outside
+/// it cannot reach the border without crossing it (8-connected, as the
+/// galaxy itself is 4-connected).
+pub fn has_hole(width: usize, height: usize, owner: &[usize], k: usize) -> bool {
+	let n = width * height;
+	let mut seen = vec![false; n];
+	let mut stack: Vec<usize> = (0..n)
+		.filter(|&c| {
+			let (r, col) = (c / width, c % width);
+			owner[c] != k && (r == 0 || col == 0 || r + 1 == height || col + 1 == width)
+		})
+		.collect();
+	for &c in &stack {
+		seen[c] = true;
+	}
+	while let Some(c) = stack.pop() {
+		let (r, col) = (c / width, c % width);
+		for dr in -1i64..=1 {
+			for dc in -1i64..=1 {
+				let (nr, nc) = (r as i64 + dr, col as i64 + dc);
+				if nr < 0 || nc < 0 || nr >= height as i64 || nc >= width as i64 {
+					continue;
+				}
+				let q = nr as usize * width + nc as usize;
+				if !seen[q] && owner[q] != k {
+					seen[q] = true;
+					stack.push(q);
+				}
+			}
+		}
+	}
+	(0..n).any(|c| owner[c] != k && !seen[c])
 }
 
 fn singles(p: &Puzzle, owner: &[usize]) -> usize {
@@ -332,6 +390,33 @@ fn split_off(width: usize, height: usize, centers: &mut Vec<(usize, usize)>, own
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn holes_can_be_ruled_out() {
+		// A ring around one cell has a hole; a bar does not.
+		#[rustfmt::skip]
+		let ring = [
+			0, 0, 0,
+			0, 1, 0,
+			0, 0, 0,
+		];
+		assert!(has_hole(3, 3, &ring, 0));
+		assert!(!has_hole(3, 3, &ring, 1));
+		let mut holes = 0;
+		for seed in 1..12 {
+			for (w, d) in [(10, Difficulty::Trial), (12, Difficulty::Search)] {
+				let p = generate_with(w, w, d, seed, Options { holes: false, ..Options::default() });
+				let s = search::solve(&p, &[], 2);
+				assert_eq!(s.solutions.len(), 1);
+				let owner = &s.solutions[0].owner;
+				assert!((0..p.num_galaxies()).all(|k| !has_hole(w, w, owner, k)), "seed {seed}");
+				let q = generate(w, w, d, seed);
+				let owner = &search::solve(&q, &[], 1).solutions[0].owner;
+				holes += usize::from((0..q.num_galaxies()).any(|k| has_hole(w, w, owner, k)));
+			}
+		}
+		println!("puzzles with holes when allowed: {holes} of 22");
+	}
 
 	#[test]
 	fn generated_puzzles_are_unique() {

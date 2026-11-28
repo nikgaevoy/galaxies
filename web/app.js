@@ -45,6 +45,7 @@ const S = {
 	lang: "ru",
 	tool: "wall", // what a tap or a left click does: "wall", "cross" or "brush"
 	brush: null, // galaxy being painted with
+	symCell: null, // cell whose mirrors the symmetry tool shows
 	sym: true, // also paint the mirror cell
 	overlay: null,
 	panel: null, // function rendering the panel in the current language
@@ -414,14 +415,17 @@ function galaxyColor(k) {
 
 function render() {
 	if (!S.p) return;
-	const owner = galaxyFills();
+	const solved = isSolved();
+	svg.classList.toggle("solved", solved);
+	// Solved: only the coloring and full walls.
+	const owner = solved ? S.p.owner : galaxyFills();
 	const rects = $("g-fill").children;
 	let quest = "";
 	for (let c = 0; c < rects.length; c++) {
 		const k = S.paint[c] >= 0 ? S.paint[c] : owner[c];
 		rects[c].style.fill = k >= 0 ? galaxyColor(k) : "transparent";
 		rects[c].style.fillOpacity = k >= 0 ? 0.42 : 0;
-		if (S.paint[c] === Q) {
+		if (S.paint[c] === Q && !solved) {
 			const [r, cc] = cellRC(c);
 			quest += `<text class="q" x="${PAD + (cc + 0.5) * CS}" y="${PAD + (r + 0.5) * CS + CS * 0.19}">?</text>`;
 		}
@@ -429,6 +433,12 @@ function render() {
 	$("g-quest").innerHTML = quest;
 	let marks = "";
 	S.marks.forEach((k, e) => {
+		if (solved) {
+			if (!S.p.walls[e]) return;
+			const [x1, y1, x2, y2] = edgeLine(e);
+			marks += `<line class="wall" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+			return;
+		}
 		const auto = k !== 1 && paintWall(e);
 		if (!k && !auto) return;
 		const [x1, y1, x2, y2] = edgeLine(e);
@@ -442,11 +452,11 @@ function render() {
 	});
 	$("g-marks").innerHTML = marks;
 	let brush = "";
-	if (S.tool === "brush" && S.brush !== null && S.brush >= 0) {
+	if (S.tool === "brush" && S.brush !== null && S.brush >= 0 && !solved) {
 		const [x, y] = centerXY(S.brush);
 		brush = `<circle cx="${x}" cy="${y}" r="${CS * 0.3}" style="fill:none;stroke:${galaxyColor(S.brush)};stroke-width:5"/>`;
 	}
-	$("g-brush").innerHTML = brush;
+	$("g-brush").innerHTML = brush + symOverlay(owner);
 	renderOverlay();
 	$("btn-undo").disabled = S.pos === 0;
 	$("btn-redo").disabled = S.pos >= S.history.length;
@@ -631,6 +641,103 @@ function paintChanges(c, value) {
 	return out;
 }
 
+/** Symmetry tool: show (or hide) the mirrors of a cell. */
+function symTap(x, y) {
+	const c = cellAt(x, y);
+	S.symCell = c < 0 || c === S.symCell ? null : c;
+	render();
+}
+
+/** Galaxies whose region is closed and colored. */
+function completedGalaxies(owner) {
+	return new Set(owner.filter((k) => k >= 0));
+}
+
+/** Dashed lines from the symmetry tool's cell through each unfinished
+ * galaxy's center to the mirror cell (if on the grid). A painted cell shows
+ * only its own galaxy. Mirrors painted in another color are dimmed. */
+function symOverlay(owner) {
+	const c = S.symCell;
+	if (S.tool !== "sym" || c === null) return "";
+	const done = completedGalaxies(owner);
+	const own = S.paint[c] >= 0 ? S.paint[c] : owner[c];
+	const [r, cc] = cellRC(c);
+	const x0 = PAD + (cc + 0.5) * CS;
+	const y0 = PAD + (r + 0.5) * CS;
+	let out = cellRect(c, "rgba(47,111,223,.25)");
+	S.p.centers.forEach((_, k) => {
+		if (own >= 0 ? k !== own : done.has(k)) return;
+		const m = mirrorCell(c, k);
+		if (m < 0) return;
+		const [mr, mc] = cellRC(m);
+		const x1 = PAD + (mc + 0.5) * CS;
+		const y1 = PAD + (mr + 0.5) * CS;
+		const dim = S.paint[m] >= 0 && S.paint[m] !== k ? ";opacity:.3" : "";
+		const color = galaxyColor(k);
+		out += `<line class="symline" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" style="stroke:${color}${dim}"/>`;
+		out += `<rect x="${x1 - CS * 0.2}" y="${y1 - CS * 0.2}" width="${CS * 0.4}" height="${CS * 0.4}" rx="4" style="fill:${color};stroke:#222;stroke-width:1${dim}"/>`;
+	});
+	return out;
+}
+
+/** The cells of galaxy k the player sees: painted in its color, or its
+ * center's cells. */
+function regionCells(k) {
+	const cells = new Set(centerCells(k));
+	S.paint.forEach((p, c) => p === k && cells.add(c));
+	return cells;
+}
+
+/** Walls symmetric to the walls around galaxy k's painted cells. */
+function mirrorWalls() {
+	const k = S.brush;
+	if (k === null || k < 0) return toast(t("pick_color"));
+	const region = regionCells(k);
+	const changes = [];
+	S.p.edges.forEach(([a, b], e) => {
+		if (!hasWall(e) || region.has(a) === region.has(b)) return;
+		const [x, y] = region.has(a) ? [a, b] : [b, a];
+		const mx = mirrorCell(x, k);
+		const my = mirrorCell(y, k);
+		if (mx < 0 || my < 0) return;
+		const me = edgeIndex(mx, my);
+		if (me >= 0 && !hasWall(me) && !S.locked[me]) changes.push({ e: me, to: 1 });
+	});
+	if (!changes.length) return toast(t("nothing_to_add"));
+	applyChanges(changes, false);
+}
+
+/** Walls along the whole border of galaxy k's painted cells, if they form
+ * one connected region. */
+function outlineRegion() {
+	const k = S.brush;
+	if (k === null || k < 0) return toast(t("pick_color"));
+	const region = regionCells(k);
+	const start = region.values().next().value;
+	const seen = new Set([start]);
+	const stack = [start];
+	while (stack.length) {
+		const c = stack.pop();
+		for (const [a, b] of S.p.edges) {
+			const q = a === c ? b : b === c ? a : -1;
+			if (q >= 0 && region.has(q) && !seen.has(q)) {
+				seen.add(q);
+				stack.push(q);
+			}
+		}
+	}
+	if (seen.size !== region.size) return toast(t("not_connected"));
+	const changes = [];
+	S.p.edges.forEach(([a, b], e) => {
+		if (region.has(a) !== region.has(b) && !hasWall(e)) changes.push({ e, to: 1 });
+	});
+	if (!changes.length) return toast(t("nothing_to_add"));
+	applyChanges(changes, false);
+}
+
+$("brush-mirror").addEventListener("click", mirrorWalls);
+$("brush-outline").addEventListener("click", outlineRegion);
+
 /** Picks a galaxy's color and paints its center cells (always that color). */
 function pickBrush(k) {
 	S.brush = k;
@@ -666,6 +773,15 @@ function brushDown(x, y, erase) {
 svg.addEventListener("pointerdown", (ev) => {
 	if (!S.p) return;
 	const { x, y } = toBoard(ev);
+	if (ev.pointerType !== "mouse" && S.tool !== "wall" && S.tool !== "cross") {
+		// Touch: a short tap acts; moving or pinching is left to the browser.
+		S.tap = { x: ev.clientX, y: ev.clientY, id: ev.pointerId };
+		return;
+	}
+	if (S.tool === "sym") {
+		symTap(x, y);
+		return;
+	}
 	if (S.tool === "brush") {
 		ev.preventDefault();
 		const drag = brushDown(x, y, ev.button === 2);
@@ -728,6 +844,12 @@ svg.addEventListener("pointerup", (ev) => {
 	S.tap = null;
 	if (!tap || tap.id !== ev.pointerId || Math.hypot(ev.clientX - tap.x, ev.clientY - tap.y) > 12) return;
 	const { x, y } = toBoard(ev);
+	if (S.tool === "sym") return symTap(x, y);
+	if (S.tool === "brush") {
+		const tapped = brushDown(x, y, false);
+		if (tapped) applyChanges(tapped.first, false);
+		return;
+	}
 	const e = edgeAt(x, y, 0.5);
 	if (e < 0) return;
 	if (paintWall(e)) return toast(t("auto_wall"));
@@ -748,7 +870,7 @@ document.addEventListener("keydown", (ev) => {
 	if (mod && ev.key.toLowerCase() === "z" && !ev.shiftKey) (undo(), ev.preventDefault());
 	else if (mod && (ev.key.toLowerCase() === "y" || (ev.key.toLowerCase() === "z" && ev.shiftKey))) (redo(), ev.preventDefault());
 	else if (!mod && ev.key.toLowerCase() === "h") onHint();
-	else if (!mod && { w: 1, x: 1, b: 1 }[ev.key.toLowerCase()]) setTool({ w: "wall", x: "cross", b: "brush" }[ev.key.toLowerCase()]);
+	else if (!mod && { w: 1, x: 1, b: 1, s: 1 }[ev.key.toLowerCase()]) setTool({ w: "wall", x: "cross", b: "brush", s: "sym" }[ev.key.toLowerCase()]);
 });
 
 // ---------------------------------------------------------------- panel
@@ -1004,7 +1126,7 @@ $("gen-go").addEventListener("click", () => {
 	const difficulty = $("gen-level").value;
 	closeDialog($("dlg-new"));
 	busy(t("generating"), () => {
-		const r = api({ cmd: "generate", width: w, height: h, difficulty, seed: Date.now() % 1e9 });
+		const r = api({ cmd: "generate", width: w, height: h, difficulty, holes: $("gen-holes").checked, seed: Date.now() % 1e9 });
 		if (r.error) return setPanel(() => `<p class="error">${esc(t("err_wasm", { msg: r.error }))}</p>`);
 		setPuzzle(r);
 	});
@@ -1073,6 +1195,7 @@ $("btn-tail").addEventListener("click", onTail);
 $("btn-contra").addEventListener("click", onContra);
 function setTool(tool) {
 	S.tool = tool;
+	S.symCell = null;
 	applyTexts();
 	render();
 	save();
@@ -1095,6 +1218,8 @@ function updateBrushBar() {
 	sw.style.background = color ? galaxyColor(S.brush) : "transparent";
 	sw.style.borderStyle = color ? "solid" : "dashed";
 	$("brush-q").classList.toggle("on", S.brush === Q);
+	$("brush-mirror").disabled = $("brush-outline").disabled = !color;
+	$("symbar").hidden = S.tool !== "sym";
 	$("brush-hint").textContent = t(S.brush === Q ? "brush_question" : color ? "brush_chosen" : "pick_color");
 }
 
@@ -1135,7 +1260,7 @@ async function main() {
 	}
 	if (saved) {
 		S.lang = saved.lang || "ru";
-		S.tool = ["wall", "cross", "brush"].includes(saved.tool) ? saved.tool : saved.mode === "cross" ? "cross" : "wall";
+		S.tool = ["wall", "cross", "brush", "sym"].includes(saved.tool) ? saved.tool : saved.mode === "cross" ? "cross" : "wall";
 		S.sym = saved.sym !== false;
 	} else if (!(navigator.language || "ru").startsWith("ru")) {
 		S.lang = "en";

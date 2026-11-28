@@ -25,18 +25,23 @@
 		<button data-tool="wall" data-t-title="tool_wall_title"><svg viewBox="0 0 16 16"><path d="M2 8H14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span data-t="tool_wall"></span></button>
 		<button data-tool="cross" data-t-title="tool_cross_title"><svg viewBox="0 0 16 16"><path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span data-t="tool_cross"></span></button>
 		<button data-tool="brush" data-t-title="tool_brush_title"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="currentColor" opacity=".45"/></svg><span data-t="tool_brush"></span></button>
+		<button data-tool="sym" data-t-title="tool_sym_title"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2" fill="currentColor"/><path d="M2 13L14 3" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 2"/><rect x="0.5" y="11.5" width="3" height="3" fill="currentColor"/><rect x="12.5" y="1.5" width="3" height="3" fill="currentColor"/></svg><span data-t="tool_sym"></span></button>
 	</div>
 	<span class="grow"></span>
 	<button id="btn-undo" class="icon" data-t-title="undo"><svg viewBox="0 0 16 16"><path d="M5 3L2 6L5 9M2 6H10A4 4 0 0 1 10 14H6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 	<button id="btn-redo" class="icon" data-t-title="redo"><svg viewBox="0 0 16 16"><path d="M11 3L14 6L11 9M14 6H6A4 4 0 0 0 6 14H10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 </div>
-<div class="bar" id="brushbar" hidden>
-	<span id="brush-color" class="brush-swatch"></span>
-	<button id="brush-q" class="icon" data-t-title="question_title">?</button>
-	<span id="brush-hint" class="muted"></span>
-	<span class="grow"></span>
-	<label class="check"><input type="checkbox" id="brush-sym"> <span data-t="symmetric"></span></label>
+<div id="brushbar" hidden>
+	<div class="bar">
+		<span id="brush-color" class="brush-swatch"></span>
+		<button id="brush-q" class="icon" data-t-title="question_title">?</button>
+		<button id="brush-mirror" data-t="mirror_walls" data-t-title="mirror_walls_title"></button>
+		<button id="brush-outline" data-t="outline" data-t-title="outline_title"></button>
+		<label class="check"><input type="checkbox" id="brush-sym"> <span data-t="symmetric"></span></label>
+	</div>
+	<p id="brush-hint" class="muted"></p>
 </div>
+<p id="symbar" class="muted" hidden data-t="sym_hint"></p>
 
 <div class="bar">
 	<button id="btn-hint" class="primary" data-t="hint"></button>
@@ -69,6 +74,9 @@
 				<input type="number" id="gen-w" min="2" max="30" value="12"> ×
 				<input type="number" id="gen-h" min="2" max="30" value="12">
 			</span>
+		</div>
+		<div>
+			<label><input type="checkbox" id="gen-holes"> <span data-t="gen_holes"></span></label>
 		</div>
 		<div>
 			<label><span data-t="difficulty"></span>
