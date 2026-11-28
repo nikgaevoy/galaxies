@@ -264,6 +264,32 @@ fn area(p: &Puzzle, cells: &[Cell]) -> Vec<Cell> {
 	(r0..=r1).flat_map(|r| (c0..=c1).map(move |c| p.cell(r, c))).collect()
 }
 
+/// Trials from which a puzzle counts as very hard.
+pub const VERY_HARD_TRIALS: usize = 8;
+
+/// How hard a puzzle is for a player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Grade {
+	/// Local rules suffice.
+	Easy,
+	/// Connectivity is needed.
+	Medium,
+	/// A few trials are needed.
+	Hard,
+	/// Many trials, or more than trials.
+	VeryHard,
+}
+
+/// The grade of a puzzle rated `(difficulty, trials)` by [`rate_detail`].
+pub fn grade(difficulty: Difficulty, trials: usize) -> Grade {
+	match difficulty {
+		Difficulty::Local => Grade::Easy,
+		Difficulty::Connectivity => Grade::Medium,
+		Difficulty::Trial if trials < VERY_HARD_TRIALS => Grade::Hard,
+		_ => Grade::VeryHard,
+	}
+}
+
 /// How hard a puzzle is: the hardest level of rules needed to solve it.
 pub fn rate(p: &Puzzle) -> Difficulty {
 	rate_detail(p).0

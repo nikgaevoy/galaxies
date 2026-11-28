@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 
 use crate::{
-	assist::{self, Difficulty},
+	assist::{self, Difficulty, Grade},
 	puzzle::{Puzzle, Solution},
 	search,
 };
@@ -58,6 +58,8 @@ struct Shape {
 	/// Chance (percent) to keep growing next to the last added cell, which
 	/// makes long winding arms.
 	snake: usize,
+	/// Whether a galaxy may grow around other cells.
+	holes: bool,
 }
 
 /// Generates a `width` x `height` puzzle with a unique solution, as close to
@@ -99,20 +101,27 @@ pub fn generate_with(width: usize, height: usize, target: Difficulty, seed: u64,
 		attempts = 10;
 	}
 	if target == Difficulty::Search {
-		// Each attempt on a big grid takes a while (seconds in a browser).
-		attempts = (effort * 6_000 / cells).clamp(4, 60 * effort);
+		// Very hard puzzles are rare on small grids, where attempts are cheap;
+		// on big grids each attempt takes a while (seconds in a browser).
+		attempts = if cells <= 400 {
+			(effort * 20_000 / cells).clamp(20, 300 * effort)
+		} else {
+			(effort * 6_000 / cells).clamp(4, 60 * effort)
+		};
 	}
 	let shapes: &[Shape] = match target {
-		Difficulty::Local => &[Shape { max_size: 3, snake: 0 }, Shape { max_size: 5, snake: 0 }, Shape { max_size: 6, snake: 30 }],
-		Difficulty::Connectivity => &[Shape { max_size: 6, snake: 30 }, Shape { max_size: 8, snake: 50 }, Shape { max_size: 10, snake: 50 }],
-		Difficulty::Trial => &[Shape { max_size: 12, snake: 60 }, Shape { max_size: 18, snake: 70 }, Shape { max_size: 24, snake: 60 }],
-		Difficulty::Search => &[Shape { max_size: 24, snake: 75 }, Shape { max_size: 40, snake: 80 }, Shape { max_size: 60, snake: 85 }],
+		Difficulty::Local => &[Shape { max_size: 3, snake: 0, holes: true }, Shape { max_size: 5, snake: 0, holes: true }, Shape { max_size: 6, snake: 30, holes: true }],
+		Difficulty::Connectivity => &[Shape { max_size: 6, snake: 30, holes: true }, Shape { max_size: 8, snake: 50, holes: true }, Shape { max_size: 10, snake: 50, holes: true }],
+		Difficulty::Trial => &[Shape { max_size: 12, snake: 60, holes: true }, Shape { max_size: 18, snake: 70, holes: true }, Shape { max_size: 24, snake: 60, holes: true }],
+		Difficulty::Search => &[Shape { max_size: 24, snake: 75, holes: true }, Shape { max_size: 40, snake: 80, holes: true }, Shape { max_size: 60, snake: 85, holes: true }],
 	};
 	// Ranked by distance from the target, then by single-cell galaxies.
 	let mut best: Option<((u32, i64), Puzzle)> = None;
-	let mut extra = attempts / 4;
+	// On target: a few more tries for nicer galaxies (none for very hard:
+	// those attempts are the costly ones).
+	let mut extra = if target == Difficulty::Search { 0 } else { attempts / 4 };
 	for attempt in 0..attempts {
-		let shape = shapes[attempt % shapes.len()];
+		let shape = Shape { holes: options.holes, ..shapes[attempt % shapes.len()] };
 		let Some((p, owner)) = attempt_puzzle(width, height, shape, &mut rng) else {
 			continue;
 		};
@@ -121,16 +130,23 @@ pub fn generate_with(width: usize, height: usize, target: Difficulty, seed: u64,
 		}
 		let (d, trials) = assist::rate_detail(&p);
 		let singles = singles(&p, &owner) as i64;
+		let want = match target {
+			Difficulty::Local => Grade::Easy,
+			Difficulty::Connectivity => Grade::Medium,
+			Difficulty::Trial => Grade::Hard,
+			Difficulty::Search => Grade::VeryHard,
+		};
+		let miss = (assist::grade(d, trials) as i32 - want as i32).unsigned_abs();
 		let score = if target == Difficulty::Search {
-			// Harder is better: Search beats Trial, more trials beat fewer.
-			(Difficulty::Search as u32 - d as u32, -(trials as i64) * 4 + singles)
+			// Very hard, and the harder the better.
+			(miss, -(trials as i64) * 4 - if d == Difficulty::Search { 1000 } else { 0 } + singles)
 		} else {
-			((d as i32 - target as i32).unsigned_abs(), singles)
+			(miss, singles)
 		};
 		if best.as_ref().is_none_or(|(b, _)| score < *b) {
 			best = Some((score, p));
 		}
-		if target != Difficulty::Search && best.as_ref().is_some_and(|((m, _), _)| *m == 0) {
+		if best.as_ref().is_some_and(|((m, _), _)| *m == 0) {
 			// On target: a few more tries for nicer galaxies.
 			if extra == 0 {
 				break;
@@ -246,6 +262,8 @@ fn fill(width: usize, height: usize, owner: &mut [usize], centers: &mut Vec<(usi
 		}
 		let target = 1 + rng.below(shape.max_size);
 		let mut last = region[0];
+		// Cells this galaxy may not take (they would enclose others).
+		let mut blocked: Vec<usize> = Vec::new();
 		while region.len() < target {
 			let mut frontier: Vec<usize> = Vec::new();
 			let mut near: Vec<usize> = Vec::new();
@@ -257,6 +275,7 @@ fn fill(width: usize, height: usize, owner: &mut [usize], centers: &mut Vec<(usi
 						if let Some(m) = mirror(x)
 							&& owner[m] == FREE
 							&& !frontier.contains(&x)
+							&& !blocked.contains(&x)
 						{
 							frontier.push(x);
 							if cell == last {
@@ -274,6 +293,12 @@ fn fill(width: usize, height: usize, owner: &mut [usize], centers: &mut Vec<(usi
 			let m = mirror(x).unwrap();
 			owner[x] = k;
 			owner[m] = k;
+			if !shape.holes && has_hole(width, height, owner, k) {
+				owner[x] = FREE;
+				owner[m] = FREE;
+				blocked.push(x);
+				continue;
+			}
 			region.push(x);
 			if m != x {
 				region.push(m);
@@ -430,6 +455,46 @@ mod tests {
 				let p = generate(w, h, d, seed);
 				assert_eq!(search::solve(&p, &[], 2).solutions.len(), 1, "seed {seed} {w}x{h}");
 			}
+		}
+	}
+}
+
+#[cfg(test)]
+mod profile {
+	use super::*;
+
+	#[test]
+	#[ignore = "timing"]
+	fn very_hard_timing() {
+		for (w, seed) in [(10, 1), (10, 3), (20, 1), (30, 3)] {
+			let start = std::time::Instant::now();
+			let mut rng = Rng::new(seed);
+			let (mut ok, mut none, mut t_fill, mut t_unique, mut t_rate) = (0, 0, 0.0, 0.0, 0.0);
+			let mut best = (Grade::Easy, 0);
+			for attempt in 0..(6000 / (w * w)).clamp(4, 60) {
+				let shape = [Shape { max_size: 24, snake: 75, holes: false }, Shape { max_size: 40, snake: 80, holes: false }, Shape { max_size: 60, snake: 85, holes: false }][attempt % 3];
+				let t = std::time::Instant::now();
+				let mut owner = vec![FREE; w * w];
+				let mut centers = Vec::new();
+				fill(w, w, &mut owner, &mut centers, shape, &mut rng);
+				t_fill += t.elapsed().as_secs_f64();
+				let t = std::time::Instant::now();
+				let r = make_unique(w, w, centers, owner, shape, &mut rng);
+				t_unique += t.elapsed().as_secs_f64();
+				let Some((p, _)) = r else {
+					none += 1;
+					continue;
+				};
+				ok += 1;
+				let t = std::time::Instant::now();
+				let (d, trials) = assist::rate_detail(&p);
+				t_rate += t.elapsed().as_secs_f64();
+				best = best.max((assist::grade(d, trials), trials));
+			}
+			println!(
+				"{w}x{w} seed {seed}: {ok} ok, {none} failed; fill {t_fill:.2}s unique {t_unique:.2}s rate {t_rate:.2}s; best {best:?}; total {:.2}s",
+				start.elapsed().as_secs_f64()
+			);
 		}
 	}
 }

@@ -163,6 +163,12 @@ fn load(input: &str) -> Result<Value, String> {
 		"task": parsed.task.unwrap_or_else(|| formats::to_site_task(&p)),
 		"difficulty": difficulty_name(difficulty),
 		"trials": trials,
+		"grade": match assist::grade(difficulty, trials) {
+			assist::Grade::Easy => "easy",
+			assist::Grade::Medium => "medium",
+			assist::Grade::Hard => "hard",
+			assist::Grade::VeryHard => "very_hard",
+		},
 		"touch": touch,
 	});
 	LOADED.with_borrow_mut(|l| *l = Some(Loaded { puzzle: p, solution }));

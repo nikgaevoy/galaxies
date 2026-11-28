@@ -35,6 +35,8 @@ const TEXTS = {
 			"<li>Между клетками разных цветов стены появляются сами и исчезают, если снять покраску; стены, поставленные вручную, остаются.</li>" +
 			"<li>Рёбра внутри центра не нажимаются: стены там не бывает.</li>" +
 			"<li>Отмена и повтор — стрелки или Ctrl+Z / Ctrl+Y. Клавиши W, X, B, S — стена, крестик, кисть, оси; H — подсказка.</li></ul>" +
+			"<h3>Сложность</h3><ul>" +
+			"<li><b>Лёгкая</b> — хватает простых правил. <b>Средняя</b> — нужны рассуждения о связности. <b>Сложная</b> — нужно несколько пробных предположений («если бы клетка была в этой галактике, вышло бы противоречие»). <b>Очень сложная</b> — таких предположений от 8 или не хватает и их. Сколько их нужно текущему пазлу — в меню «Ещё».</li></ul>" +
 			"<h3>Помощь</h3><ul>" +
 			"<li><b>Подсказка</b> — по шагам: куда смотреть, что следует, почему.</li>" +
 			"<li><b>Хвост ошибок</b> — первый неверный ход и все ходы после него.</li>" +
@@ -86,7 +88,14 @@ const TEXTS = {
 		generating: "Генерирую…",
 		thinking: "Думаю…",
 		info: "{w}×{h} · {level}",
-		info_trials: "проб: {n}",
+		grade_easy: "Лёгкая",
+		grade_medium: "Средняя",
+		grade_hard: "Сложная",
+		grade_very_hard: "Очень сложная",
+		difficulty_about:
+			"Сложность: {grade}. Лёгкая — хватает простых правил; средняя — нужны рассуждения о связности; сложная — нужно несколько пробных предположений («если бы клетка была в этой галактике, вышло бы противоречие»); очень сложная — таких предположений много (от 8) или не хватает и их.",
+		difficulty_trials: "Этому пазлу нужно пробных предположений: {n}.",
+		gen_missed: "Пазл сложности «{want}» за отведённое время найти не удалось — получилась «{got}».",
 		not_unique: "Внимание: у этого пазла больше одного решения, подсказки опираются на одно из них.",
 		solved: "Решено! 🎉",
 		hint_errors: "На доске есть ошибки — сначала исправьте их.",
@@ -174,6 +183,8 @@ const TEXTS = {
 			"<li>Walls appear by themselves between cells of different colors and go away when you erase the paint; walls you placed by hand stay.</li>" +
 			"<li>Edges inside a center can't be clicked: there is never a wall there.</li>" +
 			"<li>Undo and redo: the arrows or Ctrl+Z / Ctrl+Y. Keys W, X, B, S: wall, cross, brush, mirror; H: hint.</li></ul>" +
+			"<h3>Difficulty</h3><ul>" +
+			"<li><b>Easy</b>: simple rules suffice. <b>Medium</b>: reasoning about connectivity is needed. <b>Hard</b>: a few trial assumptions are needed (“if this cell were in that galaxy, a contradiction would follow”). <b>Very hard</b>: 8 or more such assumptions, or even they are not enough. The “More” menu tells how many the current puzzle needs.</li></ul>" +
 			"<h3>Help</h3><ul>" +
 			"<li><b>Hint</b>, step by step: where to look, what follows, why.</li>" +
 			"<li><b>Error tail</b>: the first wrong move and every move after it.</li>" +
@@ -225,7 +236,14 @@ const TEXTS = {
 		generating: "Generating…",
 		thinking: "Thinking…",
 		info: "{w}×{h} · {level}",
-		info_trials: "проб: {n}",
+		grade_easy: "Easy",
+		grade_medium: "Medium",
+		grade_hard: "Hard",
+		grade_very_hard: "Very hard",
+		difficulty_about:
+			"Difficulty: {grade}. Easy: simple rules suffice; medium: reasoning about connectivity is needed; hard: a few trial assumptions are needed (“if this cell were in that galaxy, a contradiction would follow”); very hard: many such assumptions (8 or more), or even they are not enough.",
+		difficulty_trials: "This puzzle needs {n} trial assumptions.",
+		gen_missed: "No “{want}” puzzle was found in the time given; this one is “{got}”.",
 		not_unique: "Note: this puzzle has more than one solution; hints follow one of them.",
 		solved: "Solved! 🎉",
 		hint_errors: "There are errors on the board — fix them first.",

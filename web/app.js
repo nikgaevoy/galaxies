@@ -140,9 +140,11 @@ function loadInput(input) {
 
 function updateInfo() {
 	if (!S.p) return;
-	const level = t("level_" + S.p.difficulty);
-	const trials = S.p.trials ? " · " + t("info_trials", { n: S.p.trials }) : "";
-	$("info").textContent = t("info", { w: S.p.width, h: S.p.height, level }) + trials + (isSolved() ? " · ✓" : "");
+	$("info").textContent = t("info", { w: S.p.width, h: S.p.height, level: gradeName() }) + (isSolved() ? " · ✓" : "");
+}
+
+function gradeName(grade) {
+	return t("grade_" + (grade || S.p.grade || "medium"));
 }
 
 function edgeIndex(a, b) {
@@ -300,7 +302,7 @@ function buildBoard() {
 	svg.innerHTML =
 		`<g id="g-fill">${cells}</g><g id="g-quest"></g><path class="grid" d="${grid}"/><g id="g-over-cells"></g>` +
 		`<g id="g-marks"></g><rect class="border" x="${PAD}" y="${PAD}" width="${w * CS}" height="${h * CS}"/>` +
-		`<g id="g-over-edges"></g><g id="g-centers">${centers}</g><g id="g-brush"></g><g id="g-rings"></g>`;
+		`<g id="g-over-edges"></g><g id="g-hover"></g><g id="g-centers">${centers}</g><g id="g-brush"></g><g id="g-rings"></g>`;
 }
 
 /** Colors of completed galaxies: closed symmetric regions with one center. */
@@ -818,7 +820,43 @@ svg.addEventListener("pointerdown", (ev) => {
 	applyDrag([{ e, to: value }]);
 });
 
+/** Desktop: show what a click would act on (an edge or a cell). */
+function hover(ev) {
+	if (!S.p || ev.pointerType !== "mouse" || S.drag || isSolved()) return setHover("");
+	const { x, y } = toBoard(ev);
+	let key = "";
+	let shape = "";
+	if (S.tool === "wall" || S.tool === "cross") {
+		const e = edgeAt(x, y, 0.3);
+		if (e >= 0 && !paintWall(e)) {
+			key = "e" + e;
+			const [x1, y1, x2, y2] = edgeLine(e);
+			shape = `<line class="hover" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+		}
+	} else {
+		const c = cellAt(x, y);
+		if (c >= 0) {
+			key = "c" + c;
+			const [r, cc] = cellRC(c);
+			shape = `<rect class="hover" x="${PAD + cc * CS + 3}" y="${PAD + r * CS + 3}" width="${CS - 6}" height="${CS - 6}" style="stroke-width:3"/>`;
+		}
+	}
+	if (key !== S.hoverKey) {
+		S.hoverKey = key;
+		setHover(shape);
+	}
+}
+
+function setHover(shape) {
+	const g = $("g-hover");
+	if (g && g.innerHTML !== shape) g.innerHTML = shape;
+	if (!shape) S.hoverKey = "";
+}
+
+svg.addEventListener("pointerleave", () => setHover(""));
+
 svg.addEventListener("pointermove", (ev) => {
+	hover(ev);
 	if (!S.drag || ev.pointerId !== S.drag.id) return;
 	const { x, y } = toBoard(ev);
 	if (S.drag.brush) {
@@ -1129,6 +1167,8 @@ $("gen-go").addEventListener("click", () => {
 		const r = api({ cmd: "generate", width: w, height: h, difficulty, holes: $("gen-holes").checked, seed: Date.now() % 1e9 });
 		if (r.error) return setPanel(() => `<p class="error">${esc(t("err_wasm", { msg: r.error }))}</p>`);
 		setPuzzle(r);
+		const want = { local: "easy", connectivity: "medium", trial: "hard", search: "very_hard" }[difficulty];
+		if (r.grade !== want) setPanel(() => `<p>${esc(t("gen_missed", { want: gradeName(want), got: gradeName(r.grade) }))}</p>`);
 	});
 });
 
@@ -1142,6 +1182,9 @@ $("bm-copy").addEventListener("click", () => copy(BOOKMARKLET));
 
 $("btn-more").addEventListener("click", () => {
 	$("more-info").textContent = S.p ? S.p.code : "";
+	$("more-difficulty").textContent = S.p
+		? t("difficulty_about", { grade: gradeName().toLowerCase() }) + (S.p.trials ? " " + t("difficulty_trials", { n: S.p.trials }) : "")
+		: "";
 	openDialog("dlg-more");
 });
 

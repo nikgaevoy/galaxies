@@ -56,17 +56,20 @@ body {
 
 header {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
 	margin-bottom: 6px;
 }
 
-header .title {
-	flex: 1;
-	min-width: 0;
+header .hbtns {
+	display: flex;
+	gap: 6px;
+	margin-left: auto;
 }
 
 header h1 {
+	flex: 1 0 auto;
 	font-size: 20px;
 	line-height: 1.1;
 	margin: 0;
@@ -75,9 +78,7 @@ header h1 {
 #info {
 	color: var(--muted);
 	font-size: 13px;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	margin: -2px 0 6px;
 }
 
 button.icon {
@@ -98,6 +99,21 @@ button svg {
 	overflow: hidden;
 }
 
+/* Tools and undo/redo stay on one line however narrow the screen. */
+.toolrow {
+	flex-wrap: nowrap;
+	align-items: stretch;
+}
+
+.toolrow .seg {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.toolrow .grow {
+	display: none;
+}
+
 .seg button {
 	border: none;
 	border-radius: 0;
@@ -106,9 +122,17 @@ button svg {
 	align-items: center;
 	gap: 1px;
 	padding: 4px 10px;
-	min-width: 62px;
+	min-width: 0;
+	flex: 1 1 0;
 	font-size: 12px;
 	line-height: 1.1;
+}
+
+.seg button span {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .seg button svg {
@@ -457,5 +481,28 @@ label.check {
 #board .symline {
 	stroke-width: 2.5;
 	stroke-dasharray: 5 4;
+	fill: none;
+}
+
+@media (max-width: 480px) {
+	header button {
+		padding: 6px 9px;
+	}
+
+	.seg button {
+		padding: 4px 5px;
+	}
+
+	.toolrow button.icon {
+		min-width: 36px;
+		padding: 6px;
+	}
+}
+
+#board .hover {
+	stroke: var(--accent);
+	stroke-width: 6;
+	stroke-linecap: round;
+	opacity: 0.35;
 	fill: none;
 }

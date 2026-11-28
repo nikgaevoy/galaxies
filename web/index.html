@@ -8,19 +8,19 @@
 </head>
 <body>
 <header>
-	<div class="title">
-		<h1>Galaxies</h1>
-		<div id="info"></div>
+	<h1>Galaxies</h1>
+	<div class="hbtns">
+		<button id="btn-new" data-t="new"></button>
+		<button id="btn-more" data-t="more"></button>
+		<button id="btn-rules" class="icon" data-t-title="rules_title">?</button>
+		<button id="btn-lang" class="icon" title="Language">EN</button>
 	</div>
-	<button id="btn-new" data-t="new"></button>
-	<button id="btn-more" data-t="more"></button>
-	<button id="btn-rules" class="icon" data-t-title="rules_title">?</button>
-	<button id="btn-lang" class="icon" title="Language">EN</button>
 </header>
+<div id="info"></div>
 
 <div id="board-wrap"><svg id="board" xmlns="http://www.w3.org/2000/svg"></svg></div>
 
-<div class="bar">
+<div class="bar toolrow">
 	<div class="seg" id="tools">
 		<button data-tool="wall" data-t-title="tool_wall_title"><svg viewBox="0 0 16 16"><path d="M2 8H14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span data-t="tool_wall"></span></button>
 		<button data-tool="cross" data-t-title="tool_cross_title"><svg viewBox="0 0 16 16"><path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span data-t="tool_cross"></span></button>
@@ -108,6 +108,7 @@
 	<p><button id="more-solution" data-t="show_solution"></button></p>
 	<p><button id="more-reset" data-t="reset"></button></p>
 	<p><button id="more-link" data-t="copy_link"></button> <button id="more-code" data-t="copy_code"></button></p>
+	<p id="more-difficulty"></p>
 	<p class="muted" id="more-info"></p>
 </dialog>
 

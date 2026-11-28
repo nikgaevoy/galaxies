@@ -195,3 +195,22 @@ fn show_long_explanation() {
 		marks.push(apply(&p, &s, &hnt, "show"));
 	}
 }
+
+#[test]
+#[ignore = "statistics of puzzle ratings"]
+fn rating_distribution() {
+	for file in ["corpus.txt", "corpus_site2.txt", "hard.txt"] {
+		let text = std::fs::read_to_string(format!("{}/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+		let mut by: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
+		for line in text.lines() {
+			let [label, w, h, task, _] = line.split_whitespace().collect::<Vec<_>>()[..] else { continue };
+			let p = Puzzle::from_site_task(task, w.parse().unwrap(), h.parse().unwrap()).unwrap();
+			let (d, trials) = galaxies::assist::rate_detail(&p);
+			let key = format!("{} {:?}", label.split('-').take(2).collect::<Vec<_>>().join("-"), d);
+			by.entry(key).or_default().push(trials);
+		}
+		for (k, v) in by {
+			println!("{file}: {k}: {} puzzles, trials {:?}", v.len(), v);
+		}
+	}
+}

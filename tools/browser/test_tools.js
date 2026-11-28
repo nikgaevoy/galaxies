@@ -156,14 +156,92 @@ async function run(browser, name, contextOptions) {
 	check(holes === 0, `${name}: generated puzzles have no galaxies with holes (${holes})`);
 	check((await page.locator("#gen-holes").isChecked()) === false, `${name}: holes are off by default`);
 
+	// The header shows the grade only, in the interface's language.
+	await page.evaluate(() => loadInput("cdcntdwd 5 5"));
+	for (const lang of ["ru", "en"]) {
+		await page.evaluate((lang) => {
+			S.lang = lang;
+			applyTexts();
+		}, lang);
+		const info = await page.locator("#info").innerText();
+		const cyrillic = /[а-яё]/i.test(info);
+		check(lang === "ru" ? cyrillic : !cyrillic, `${name}: info line in ${lang} ("${info}")`);
+	}
+	// Asking for a very hard 5x5 cannot succeed: the page says so.
+	await page.evaluate(() => {
+		$("gen-size").value = "5x5";
+		$("gen-level").value = "search";
+	});
+	const oldCode = await page.evaluate(() => S.p.code);
+	await page.click("#btn-new");
+	await page.click("#gen-go");
+	await page.waitForFunction((old) => S.p.code !== old && !/…|\.\.\./.test($("panel").innerText), oldCode, { timeout: 30000 });
+	const grade = await page.evaluate(() => S.p.grade);
+	const said = await page.locator("#panel").innerText();
+	check(grade === "very_hard" || /very hard|no .* puzzle/i.test(said), `${name}: a missed difficulty is reported (${grade}: "${said}")`);
+
+	if (!touch) {
+		// Hovering over an edge shows it; leaving the board hides it.
+		await page.click("[data-tool='wall']");
+		const pt = await page.evaluate(() => {
+			const e = S.p.walls.findIndex((_, e) => !S.locked[e]);
+			const [x1, y1, x2, y2] = edgeLine(e);
+			const p = svg.createSVGPoint();
+			p.x = (x1 + x2) / 2;
+			p.y = (y1 + y2) / 2;
+			const q = p.matrixTransform(svg.getScreenCTM());
+			return { x: q.x, y: q.y };
+		});
+		await page.mouse.move(pt.x, pt.y);
+		check((await page.locator("#g-hover line").count()) === 1, `${name}: hovering an edge highlights it`);
+		await page.mouse.move(5, 5);
+		check((await page.locator("#g-hover *").count()) === 0, `${name}: leaving the board removes it`);
+	}
+
 	check(errors.length === 0, `${name}: no page errors ${errors.join(" | ")}`);
 	await context.close();
+}
+
+/** Narrow phones with large text: nothing wraps or overflows. */
+async function layout(browser) {
+	for (const [label, opts, zoom] of [
+		["Pixel 7", devices["Pixel 7"], 1],
+		["Galaxy S8", devices["Galaxy S8"], 1],
+		["Galaxy S8, large text", devices["Galaxy S8"], 1.2],
+	]) {
+		const context = await browser.newContext(opts);
+		const page = await context.newPage();
+		await page.goto(page_url + "#" + encodeURIComponent("cdcntdwd 5 5"));
+		await page.waitForSelector("body[data-ready='1']");
+		for (const lang of ["ru", "en"]) {
+			const r = await page.evaluate(
+				([lang, zoom]) => {
+					document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+					document.documentElement.style.zoom = zoom;
+					S.lang = lang;
+					setTool("brush");
+					applyTexts();
+					const top = (id) => document.getElementById(id).getBoundingClientRect().top;
+					const tools = document.querySelector("#tools").getBoundingClientRect();
+					return {
+						oneRow: top("btn-undo") === top("btn-redo") && Math.abs(top("btn-undo") - tools.top) < 4,
+						overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+					};
+				},
+				[lang, zoom],
+			);
+			check(r.oneRow && r.overflow <= 0, `layout ${label} ${lang}: tools and undo/redo on one row, no overflow (${JSON.stringify(r)})`);
+		}
+		await page.screenshot({ path: `/tmp/galaxies-ui/layout-${label.replace(/[ ,]+/g, "-")}.png` });
+		await context.close();
+	}
 }
 
 (async () => {
 	const browser = await chromium.launch();
 	await run(browser, "desktop", { viewport: { width: 1000, height: 1100 } });
 	await run(browser, "phone", { ...devices["Pixel 7"] });
+	await layout(browser);
 	await browser.close();
 	console.log(failures ? `${failures} FAILED` : "all passed");
 	process.exit(failures ? 1 : 0);
