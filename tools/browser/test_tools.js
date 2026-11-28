@@ -68,6 +68,32 @@ async function run(browser, name, contextOptions) {
 	const fromBorder = await page.evaluate(() => [S.marks[edgeIndex(17, 18)], S.marks.reduce((n, k) => n + (k === 1), 0)]);
 	check(fromBorder[0] === 1 && fromBorder[1] === 1 && (await moves()) === before + 1, `${name}: mirror walls treats the border as a wall (${fromBorder})`);
 
+	// A tap in a cell with a center, away from the dot, paints the cell; a tap
+	// on the dot picks the color. Cell 1 holds galaxy 0's center.
+	const offDot = await page.evaluate(() => {
+		const pt = svg.createSVGPoint();
+		pt.x = PAD + (1 + 0.85) * CS;
+		pt.y = PAD + 0.85 * CS;
+		const p = pt.matrixTransform(svg.getScreenCTM());
+		return { x: p.x, y: p.y };
+	});
+	await page.evaluate(() => pickBrush(5));
+	await tap(offDot);
+	check((await page.evaluate(() => [S.paint[1], S.brush].join())) === "5,5", `${name}: a tap off the dot paints the center's cell`);
+	const dot = await page.evaluate(() => {
+		const [x, y] = centerXY(0);
+		const pt = svg.createSVGPoint();
+		pt.x = x;
+		pt.y = y;
+		const p = pt.matrixTransform(svg.getScreenCTM());
+		return { x: p.x, y: p.y };
+	});
+	await tap(dot);
+	check((await page.evaluate(() => [S.paint[1], S.brush].join())) === "0,0", `${name}: a tap on the dot picks its color (and repaints its cell)`);
+	await page.click("#btn-undo");
+	await page.click("#btn-undo");
+	await page.evaluate(() => pickBrush(5));
+
 	// Outline: refused while the cells are not connected, then walls the border.
 	// A cell far from the center in color 5 makes the cells disconnected.
 	await page.evaluate(() => applyChanges([{ c: 24, to: 5 }], false));

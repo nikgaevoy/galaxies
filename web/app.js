@@ -609,10 +609,12 @@ function cellAt(x, y) {
 	return r >= 0 && c >= 0 && r < S.p.height && c < S.p.width ? r * S.p.width + c : -1;
 }
 
-/** The center within a third of a cell of a board point, or -1. */
+/** The center whose dot is at a board point, or -1: within a quarter of a
+ * cell, but at least 10 screen pixels so that a finger can hit it. The rest
+ * of a cell with a center is the cell. */
 function centerAt(x, y) {
 	let best = -1;
-	let dist = CS * 0.34;
+	let dist = Math.max(CS * 0.25, 10 / svg.getScreenCTM().a);
 	S.p.centers.forEach((_, k) => {
 		const [cx, cy] = centerXY(k);
 		const d = Math.hypot(cx - x, cy - y);
@@ -765,10 +767,8 @@ function pickBrush(k) {
 function brushDown(x, y, erase) {
 	const k = centerAt(x, y);
 	if (k >= 0) {
-		if (S.brush === k) {
-			S.brush = null;
-			render();
-		} else pickBrush(k);
+		// Picking the chosen color again just repaints its center's cells.
+		pickBrush(k);
 		return null;
 	}
 	const c = cellAt(x, y);
@@ -846,6 +846,11 @@ function hover(ev) {
 			const [x1, y1, x2, y2] = edgeLine(e);
 			shape = `<line class="hover" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
 		}
+	} else if (S.tool === "brush" && centerAt(x, y) >= 0) {
+		const k = centerAt(x, y);
+		key = "k" + k;
+		const [cx, cy] = centerXY(k);
+		shape = `<circle class="hover" cx="${cx}" cy="${cy}" r="${CS * 0.27}" style="stroke-width:4"/>`;
 	} else {
 		const c = cellAt(x, y);
 		if (c >= 0) {

@@ -28,7 +28,7 @@ const TEXTS = {
 			"<li>Галактика — связная область.</li></ul>" +
 			"<h3>Управление</h3><ul>" +
 			"<li><b>Стена</b> — коснитесь ребра между клетками. <b>Крестик</b> отмечает, что стены нет. Мышью можно вести по нескольким рёбрам; правая кнопка ставит другое из двух.</li>" +
-			"<li><b>Кисть</b> — коснитесь центра: выбран его цвет, а клетки центра покрасятся сами. Красьте клетки касанием (мышью можно и протягиванием); повторное касание (или правая кнопка) стирает. «Симметрично» красит и симметричную клетку.</li>" +
+			"<li><b>Кисть</b> — коснитесь кружка центра: выбран его цвет, а клетки центра покрасятся сами (касание в другом месте клетки её красит). Красьте клетки касанием (мышью можно и протягиванием); повторное касание (или правая кнопка) стирает. «Симметрично» красит и симметричную клетку.</li>" +
 			"<li>«Отразить стены» достраивает стены, симметричные стенам вокруг клеток выбранного цвета; «Обвести» ставит стены по всей границе этих клеток, если они связны. На телефоне кисть красит только касанием, так что доску можно прокручивать.</li>" +
 			"<li><b>Оси</b> — коснитесь клетки: пунктирные линии через центры незаконченных галактик покажут её симметричные клетки (тусклые — если там уже другой цвет).</li>" +
 			"<li>Кнопка «?» на панели кисти ставит в клетку знак вопроса вместо цвета — пометка «про эту клетку важно понять». Подсказка в первую очередь говорит о таких клетках (среди одинаково лёгких выводов).</li>" +
@@ -46,7 +46,7 @@ const TEXTS = {
 		redo: "Повторить (Ctrl+Y)",
 		more: "Ещё",
 		symmetric: "симметрично",
-		pick_color: "Коснитесь центра, чтобы выбрать цвет.",
+		pick_color: "Коснитесь кружка центра, чтобы выбрать цвет.",
 		brush_chosen: "Красьте клетки; повторное касание стирает.",
 		brush_question: "Ставьте «?» в клетки, про которые надо понять; подсказка начнёт с них.",
 		question_title: "Знак вопроса: пометить клетку, про которую важно понять",
@@ -176,7 +176,7 @@ const TEXTS = {
 			"<li>A galaxy is connected.</li></ul>" +
 			"<h3>Controls</h3><ul>" +
 			"<li><b>Wall</b>: tap an edge between cells. A <b>cross</b> marks that there is no wall. With a mouse you can drag along several edges; the right button places the other mark.</li>" +
-			"<li><b>Brush</b>: tap a center to pick its color; the center's cells are painted at once. Paint cells by tapping (with a mouse, also by dragging); tap again (or use the right button) to erase. “Symmetric” paints the mirror cell too.</li>" +
+			"<li><b>Brush</b>: tap a center's circle to pick its color; the center's cells are painted at once (a tap elsewhere in a cell paints it). Paint cells by tapping (with a mouse, also by dragging); tap again (or use the right button) to erase. “Symmetric” paints the mirror cell too.</li>" +
 			"<li>“Mirror walls” adds the walls symmetric to those around the cells of the chosen color; “Outline” walls in the whole border of those cells if they are connected. On a phone the brush paints by taps only, so the board can be scrolled.</li>" +
 			"<li><b>Mirror</b>: tap a cell; dashed lines through the centers of unfinished galaxies show its mirror cells (dim where another color is already there).</li>" +
 			"<li>The “?” button on the brush bar puts a question mark in a cell instead of a color: “I want to understand this cell”. Hints talk about such cells first (among equally easy deductions).</li>" +
@@ -194,7 +194,7 @@ const TEXTS = {
 		redo: "Redo (Ctrl+Y)",
 		more: "More",
 		symmetric: "symmetric",
-		pick_color: "Tap a center to pick a color.",
+		pick_color: "Tap a center’s circle to pick a color.",
 		brush_chosen: "Paint cells; tap again to erase.",
 		brush_question: "Put “?” in cells you want to understand; hints start with them.",
 		question_title: "Question mark: mark a cell you want to understand",

@@ -126,10 +126,10 @@ async function run(browser, name, contextOptions) {
 	const centerPainted = await page.evaluate((k) => centerCells(k).every((c) => S.paint[c] === k), plan.k);
 	check(centerPainted, `${name}: picking a color paints the center's cells`);
 	await expectMove("picking a color");
-	// Picking it off and on again changes nothing.
+	// Picking it again keeps it and changes nothing.
 	await tap(await centerPt(plan.k));
 	await tap(await centerPt(plan.k));
-	check((await hist())[0] === snaps.length - 1 && (await page.evaluate(() => S.brush)) === plan.k, `${name}: picking the color again is not a move`);
+	check((await hist())[0] === snaps.length - 1 && (await page.evaluate(() => S.brush)) === plan.k, `${name}: picking the color again keeps it and is not a move`);
 	await tap(await cellPt(plan.c));
 	await expectMove("painting a cell and its mirror");
 	{
