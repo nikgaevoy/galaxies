@@ -3,9 +3,16 @@
 Солвер и помощник для головоломки Galaxies (Tentai Show, «Spiral Galaxies»), как на
 [puzzle-galaxies.com](https://www.puzzle-galaxies.com/).
 
+## Играть: https://nikgaevoy.github.io/galaxies/
+
+Страницу можно установить как приложение (в Chrome: меню → «Установить приложение»): иконка на
+домашнем экране, полноэкранный режим, работает без интернета.
+
 ## Помощник: `dist/galaxies.html`
 
-Один самодостаточный HTML-файл, работает офлайн (ядро на Rust внутри, в WebAssembly).
+Один самодостаточный HTML-файл, работает офлайн (ядро на Rust внутри, в WebAssembly); его можно
+переслать как файл. Ту же страницу для GitHub Pages собирает `tools/build_web.py` в `dist/site`
+(с манифестом, иконками и service worker), публикует `tools/deploy_pages.sh`.
 
 **Как открыть.** На компьютере — просто открыть файл в браузере. На Android — открыть файл из
 Telegram «в браузере» (Chrome); если Telegram открывает предпросмотр, сохраните файл в «Загрузки» и
