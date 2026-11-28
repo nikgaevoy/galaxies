@@ -43,7 +43,8 @@ async function run(browser, name, contextOptions) {
 		applyChanges([{ c: 10, to: 5 }, { c: 12, to: 5 }], false);
 		applyChanges([{ e: edgeIndex(5, 10), to: 1 }, { e: edgeIndex(7, 12), to: 1 }], false);
 	});
-	const expected = await page.evaluate(() => [edgeIndex(15, 20), edgeIndex(17, 22)]);
+	// Mirrors of the tops of 10 and 12, and of 10's left border.
+	const expected = await page.evaluate(() => [edgeIndex(15, 20), edgeIndex(17, 22), edgeIndex(17, 18)]);
 	let before = await moves();
 	await page.click("#brush-mirror");
 	const mirrored = await page.evaluate((es) => es.map((e) => S.marks[e]), expected);
@@ -54,6 +55,18 @@ async function run(browser, name, contextOptions) {
 	check((await moves()) === before + 1, `${name}: mirroring again adds nothing`);
 	await page.click("#btn-undo");
 	check((await page.evaluate((es) => es.every((e) => S.marks[e] === 0), expected)), `${name}: undo removes the mirrored walls`);
+
+	// The border counts as a wall: cell 10 touches the left border, so its
+	// mirror 17 gets a wall on its right (towards 18), and only that.
+	await page.evaluate(() => {
+		applyChanges([...Array.from(S.marks, (_, e) => ({ e, to: 0 })), ...Array.from(S.paint, (_, c) => ({ c, to: -1 }))], false);
+		pickBrush(5);
+		applyChanges([{ c: 10, to: 5 }], false);
+	});
+	before = await moves();
+	await page.click("#brush-mirror");
+	const fromBorder = await page.evaluate(() => [S.marks[edgeIndex(17, 18)], S.marks.reduce((n, k) => n + (k === 1), 0)]);
+	check(fromBorder[0] === 1 && fromBorder[1] === 1 && (await moves()) === before + 1, `${name}: mirror walls treats the border as a wall (${fromBorder})`);
 
 	// Outline: refused while the cells are not connected, then walls the border.
 	// A cell far from the center in color 5 makes the cells disconnected.

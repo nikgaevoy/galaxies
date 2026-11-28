@@ -690,23 +690,36 @@ function regionCells(k) {
 	return cells;
 }
 
-/** Walls symmetric to the walls around galaxy k's painted cells. */
+/** Walls symmetric to the walls around galaxy k's painted cells. The border
+ * counts as a wall: the cell beyond it is not in the galaxy, so neither is
+ * its mirror. */
 function mirrorWalls() {
 	const k = S.brush;
 	if (k === null || k < 0) return toast(t("pick_color"));
+	const { width: w, height: h } = S.p;
+	const [r2, c2] = S.p.centers[k];
+	const inside = (r, c) => r >= 0 && c >= 0 && r < h && c < w;
 	const region = regionCells(k);
-	const changes = [];
-	S.p.edges.forEach(([a, b], e) => {
-		if (!hasWall(e) || region.has(a) === region.has(b)) return;
-		const [x, y] = region.has(a) ? [a, b] : [b, a];
-		const mx = mirrorCell(x, k);
-		const my = mirrorCell(y, k);
-		if (mx < 0 || my < 0) return;
-		const me = edgeIndex(mx, my);
-		if (me >= 0 && !hasWall(me) && !S.locked[me]) changes.push({ e: me, to: 1 });
-	});
-	if (!changes.length) return toast(t("nothing_to_add"));
-	applyChanges(changes, false);
+	const changes = new Map();
+	for (const x of region) {
+		const [r, c] = cellRC(x);
+		const [mr, mc] = [r2 - r, c2 - c];
+		if (!inside(mr, mc)) continue;
+		for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+			const [nr, nc] = [r + dr, c + dc];
+			if (inside(nr, nc)) {
+				const y = nr * w + nc;
+				if (region.has(y) || !hasWall(edgeIndex(x, y))) continue;
+			}
+			// The neighbor (or the border beyond x) is outside the galaxy: so is its mirror.
+			const [yr, yc] = [r2 - nr, c2 - nc];
+			if (!inside(yr, yc)) continue;
+			const me = edgeIndex(mr * w + mc, yr * w + yc);
+			if (me >= 0 && !hasWall(me) && !S.locked[me]) changes.set(me, { e: me, to: 1 });
+		}
+	}
+	if (!changes.size) return toast(t("nothing_to_add"));
+	applyChanges([...changes.values()], false);
 }
 
 /** Walls along the whole border of galaxy k's painted cells, if they form
