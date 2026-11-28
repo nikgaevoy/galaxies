@@ -694,17 +694,14 @@ function regionCells(k) {
 	return cells;
 }
 
-/** Walls symmetric to the walls around galaxy k's painted cells. The border
- * counts as a wall: the cell beyond it is not in the galaxy, so neither is
- * its mirror. */
-function mirrorWalls() {
-	const k = S.brush;
-	if (k === null || k < 0) return toast(t("pick_color"));
+/** New walls symmetric to the walls around galaxy k's cells (`region`),
+ * given walls (`wall(e)`). The border counts as a wall: the cell beyond it
+ * is not in the galaxy, so neither is its mirror. */
+function mirroredWalls(k, region, wall) {
 	const { width: w, height: h } = S.p;
 	const [r2, c2] = S.p.centers[k];
 	const inside = (r, c) => r >= 0 && c >= 0 && r < h && c < w;
-	const region = regionCells(k);
-	const changes = new Map();
+	const out = new Set();
 	for (const x of region) {
 		const [r, c] = cellRC(x);
 		const [mr, mc] = [r2 - r, c2 - c];
@@ -713,17 +710,50 @@ function mirrorWalls() {
 			const [nr, nc] = [r + dr, c + dc];
 			if (inside(nr, nc)) {
 				const y = nr * w + nc;
-				if (region.has(y) || !hasWall(edgeIndex(x, y))) continue;
+				if (region.has(y) || !wall(edgeIndex(x, y))) continue;
 			}
 			// The neighbor (or the border beyond x) is outside the galaxy: so is its mirror.
 			const [yr, yc] = [r2 - nr, c2 - nc];
 			if (!inside(yr, yc)) continue;
 			const me = edgeIndex(mr * w + mc, yr * w + yc);
-			if (me >= 0 && !hasWall(me) && !S.locked[me]) changes.set(me, { e: me, to: 1 });
+			if (me >= 0 && !wall(me) && !S.locked[me]) out.add(me);
 		}
 	}
-	if (!changes.size) return toast(t("nothing_to_add"));
-	applyChanges([...changes.values()], false);
+	return out;
+}
+
+/** Mirror walls for the brush's galaxy. */
+function mirrorWalls() {
+	const k = S.brush;
+	if (k === null || k < 0) return toast(t("pick_color"));
+	const added = mirroredWalls(k, regionCells(k), hasWall);
+	if (!added.size) return toast(t("nothing_to_add"));
+	applyChanges([...added].map((e) => ({ e, to: 1 })), false);
+}
+
+/** Mirror walls for every galaxy, again and again while walls get added;
+ * one move in all. */
+function mirrorAll() {
+	if (!S.p) return;
+	const owner = galaxyFills();
+	const regions = S.p.centers.map((_, k) => {
+		const cells = regionCells(k);
+		owner.forEach((o, c) => o === k && cells.add(c));
+		return cells;
+	});
+	const added = new Set();
+	const wall = (e) => hasWall(e) || added.has(e);
+	for (let changed = true; changed; ) {
+		changed = false;
+		regions.forEach((region, k) => {
+			for (const e of mirroredWalls(k, region, wall)) {
+				added.add(e);
+				changed = true;
+			}
+		});
+	}
+	if (!added.size) return toast(t("nothing_to_add"));
+	applyChanges([...added].map((e) => ({ e, to: 1 })), false);
 }
 
 /** Walls along the whole border of galaxy k's painted cells, if they form
@@ -755,6 +785,7 @@ function outlineRegion() {
 }
 
 $("brush-mirror").addEventListener("click", mirrorWalls);
+$("btn-mirror-all").addEventListener("click", mirrorAll);
 $("brush-outline").addEventListener("click", outlineRegion);
 
 /** Picks a galaxy's color and paints its center cells (always that color). */

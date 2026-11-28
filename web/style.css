@@ -237,9 +237,7 @@ button.primary {
 	stroke-linecap: round;
 }
 
-#board .wall.auto {
-	opacity: 0.6;
-}
+
 
 #board .cross {
 	stroke: var(--muted);
@@ -485,6 +483,12 @@ label.check {
 }
 
 @media (max-width: 480px) {
+	/* Help buttons two by two. */
+	.helprow {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+	}
+
 	header button {
 		padding: 6px 9px;
 	}

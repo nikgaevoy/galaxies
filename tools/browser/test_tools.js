@@ -200,6 +200,43 @@ async function run(browser, name, contextOptions) {
 	check(holes === 0, `${name}: generated puzzles have no galaxies with holes (${holes})`);
 	check((await page.locator("#gen-holes").isChecked()) === false, `${name}: holes are off by default`);
 
+	// Mirror all: from an empty board the borders and centers already give
+	// walls, all of them right, in one move; again adds nothing.
+	await page.evaluate(() => {
+		loadInput("cdcntdwd 5 5");
+		setTool("wall");
+	});
+	await page.click("#btn-mirror-all");
+	const all = await page.evaluate(() => ({
+		walls: S.marks.reduce((n, k) => n + (k === 1), 0),
+		right: S.marks.every((k, e) => k !== 1 || S.p.walls[e]),
+		moves: S.history.length,
+	}));
+	check(all.walls > 0 && all.right && all.moves === 1, `${name}: mirror all adds right walls in one move (${JSON.stringify(all)})`);
+	await page.click("#btn-mirror-all");
+	check((await moves()) === 1, `${name}: mirror all again adds nothing`);
+	await page.click("#btn-undo");
+	check((await page.evaluate(() => S.marks.every((k) => k === 0))), `${name}: undo removes them all`);
+	// A wall next to a center's cell is mirrored through that center: the
+	// top of cell 11 (galaxy 5) gives the bottom of cell 16.
+	await page.evaluate(() => applyChanges([{ e: edgeIndex(6, 11), to: 1 }], false));
+	await page.click("#btn-mirror-all");
+	check((await page.evaluate(() => S.marks[edgeIndex(16, 21)])) === 1, `${name}: a wall at a center's cell is mirrored through the center`);
+	// Walls from painting look like the others.
+	await page.evaluate(() => {
+		// Two neighbors without a hand-made wall, painted differently.
+		const e = S.p.edges.findIndex((_, e) => S.marks[e] === 0 && !S.locked[e]);
+		const [a, b] = S.p.edges[e];
+		applyChanges([{ c: a, to: 0 }, { c: b, to: 1 }], false);
+	});
+	const style = await page.evaluate(() => {
+		const auto = document.querySelector("#board .wall.auto");
+		const hand = document.querySelector("#board .wall:not(.auto)");
+		const st = (el) => getComputedStyle(el);
+		return auto && hand ? [st(auto).opacity, st(auto).stroke === st(hand).stroke] : null;
+	});
+	check(style && style[0] === "1" && style[1], `${name}: walls from painting look like the others (${style})`);
+
 	// The header shows the grade only, in the interface's language.
 	await page.evaluate(() => loadInput("cdcntdwd 5 5"));
 	for (const lang of ["ru", "en"]) {
@@ -267,14 +304,16 @@ async function layout(browser) {
 					applyTexts();
 					const top = (id) => document.getElementById(id).getBoundingClientRect().top;
 					const tools = document.querySelector("#tools").getBoundingClientRect();
+					const help = [...document.querySelectorAll(".helprow button")].map((b) => b.getBoundingClientRect());
 					return {
 						oneRow: top("btn-undo") === top("btn-redo") && Math.abs(top("btn-undo") - tools.top) < 4,
 						overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+						helpFits: help.every((r) => r.right <= document.documentElement.clientWidth + 1),
 					};
 				},
 				[lang, zoom],
 			);
-			check(r.oneRow && r.overflow <= 0, `layout ${label} ${lang}: tools and undo/redo on one row, no overflow (${JSON.stringify(r)})`);
+			check(r.oneRow && r.overflow <= 0 && r.helpFits, `layout ${label} ${lang}: tools and undo/redo on one row, help fits, no overflow (${JSON.stringify(r)})`);
 		}
 		await page.screenshot({ path: `/tmp/galaxies-ui/layout-${label.replace(/[ ,]+/g, "-")}.png` });
 		await context.close();
