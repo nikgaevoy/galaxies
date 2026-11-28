@@ -213,10 +213,37 @@ async function run(browser, name, contextOptions) {
 		moves: S.history.length,
 	}));
 	check(all.walls > 0 && all.right && all.moves === 1, `${name}: mirror all adds right walls in one move (${JSON.stringify(all)})`);
+	const between = await page.evaluate(() =>
+		S.p.edges.filter(([a, b]) => S.centerOf[a] >= 0 && S.centerOf[b] >= 0 && S.centerOf[a] !== S.centerOf[b]).map((_, i) => i).length > 0 &&
+		S.p.edges.every(([a, b], e) => !(S.centerOf[a] >= 0 && S.centerOf[b] >= 0 && S.centerOf[a] !== S.centerOf[b]) || hasWall(e)),
+	);
+	check(between, `${name}: walls between cells of different centers`);
 	await page.click("#btn-mirror-all");
 	check((await moves()) === 1, `${name}: mirror all again adds nothing`);
 	await page.click("#btn-undo");
 	check((await page.evaluate(() => S.marks.every((k) => k === 0))), `${name}: undo removes them all`);
+	// A center's cell next to a cell painted another color gets a wall too,
+	// even where mirroring alone would not give it (found on a 10x10).
+	const painted = await page.evaluate(() => {
+		loadInput("dizaunmhezzileygwmnzvdhezh 10 10");
+		const { owner } = S.p;
+		for (const [a, b] of S.p.edges) {
+			for (const [x, y] of [[a, b], [b, a]]) {
+				if (S.centerOf[x] >= 0 || S.centerOf[y] < 0 || owner[x] === S.centerOf[y]) continue;
+				const e = edgeIndex(x, y);
+				mirrorAll();
+				const without = S.marks[e] === 1;
+				if (S.history.length) undo();
+				if (without) continue;
+				applyChanges([{ c: x, to: owner[x] }], false);
+				mirrorAll();
+				return { e, with: S.marks[e] === 1 };
+			}
+		}
+		return null;
+	});
+	check(painted && painted.with, `${name}: a wall between a center's cell and a cell of another color (${JSON.stringify(painted)})`);
+	await page.evaluate(() => loadInput("cdcntdwd 5 5"));
 	// A wall next to a center's cell is mirrored through that center: the
 	// top of cell 11 (galaxy 5) gives the bottom of cell 16.
 	await page.evaluate(() => applyChanges([{ e: edgeIndex(6, 11), to: 1 }], false));

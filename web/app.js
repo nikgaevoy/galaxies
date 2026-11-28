@@ -731,8 +731,8 @@ function mirrorWalls() {
 	applyChanges([...added].map((e) => ({ e, to: 1 })), false);
 }
 
-/** Mirror walls for every galaxy, again and again while walls get added;
- * one move in all. */
+/** Walls between cells of different centers, then mirror walls for every
+ * galaxy, again and again while walls get added; one move in all. */
 function mirrorAll() {
 	if (!S.p) return;
 	const owner = galaxyFills();
@@ -743,6 +743,13 @@ function mirrorAll() {
 	});
 	const added = new Set();
 	const wall = (e) => hasWall(e) || added.has(e);
+	// Walls between cells plainly in different galaxies: cells of different
+	// centers, or a center's cell next to a cell painted another color.
+	const known = (c) => (S.centerOf[c] >= 0 ? S.centerOf[c] : S.paint[c] >= 0 ? S.paint[c] : -1);
+	S.p.edges.forEach(([a, b], e) => {
+		const [ka, kb] = [known(a), known(b)];
+		if (ka >= 0 && kb >= 0 && ka !== kb && !wall(e)) added.add(e);
+	});
 	for (let changed = true; changed; ) {
 		changed = false;
 		regions.forEach((region, k) => {

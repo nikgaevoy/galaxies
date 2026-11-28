@@ -38,7 +38,7 @@ const TEXTS = {
 			"<h3>Сложность</h3><ul>" +
 			"<li><b>Лёгкая</b> — хватает простых правил. <b>Средняя</b> — нужны рассуждения о связности. <b>Сложная</b> — нужно несколько пробных предположений («если бы клетка была в этой галактике, вышло бы противоречие»). <b>Очень сложная</b> — таких предположений от 8 или не хватает и их. Сколько их нужно текущему пазлу — в меню «Ещё».</li></ul>" +
 			"<h3>Помощь</h3><ul>" +
-			"<li><b>Отразить всё</b> — для каждой галактики (покрашенные клетки, клетки центра, закрашенная область) достраивает стены, симметричные уже стоящим, и повторяет, пока что-то добавляется. Край поля считается стеной. Всё это — один ход.</li>" +
+			"<li><b>Отразить всё</b> — ставит стены между клетками разных центров (и между клеткой центра и клеткой другого цвета), затем для каждой галактики (покрашенные клетки, клетки центра, закрашенная область) достраивает стены, симметричные уже стоящим, и повторяет, пока что-то добавляется. Край поля считается стеной. Всё это — один ход.</li>" +
 			"<li><b>Подсказка</b> — по шагам: куда смотреть, что следует, почему.</li>" +
 			"<li><b>Хвост ошибок</b> — первый неверный ход и все ходы после него.</li>" +
 			"<li><b>Противоречие</b> — минимальный набор ваших отметок, нарушающих правила, и цепочка выводов.</li></ul>",
@@ -60,7 +60,7 @@ const TEXTS = {
 		r_contradiction_vertex: "Противоречие: вокруг узла ровно одна стена — стена обрывается.",
 		hint: "Подсказка",
 		mirror_all: "Отразить всё",
-		mirror_all_title: "Для каждой галактики достроить стены, симметричные уже известным, пока что-то добавляется",
+		mirror_all_title: "Поставить стены между клетками разных центров и для каждой галактики достроить стены, симметричные уже известным, пока что-то добавляется",
 		tail: "Хвост ошибок",
 		contra: "Противоречие",
 		tab_gen: "Сгенерировать",
@@ -189,7 +189,7 @@ const TEXTS = {
 			"<h3>Difficulty</h3><ul>" +
 			"<li><b>Easy</b>: simple rules suffice. <b>Medium</b>: reasoning about connectivity is needed. <b>Hard</b>: a few trial assumptions are needed (“if this cell were in that galaxy, a contradiction would follow”). <b>Very hard</b>: 8 or more such assumptions, or even they are not enough. The “More” menu tells how many the current puzzle needs.</li></ul>" +
 			"<h3>Help</h3><ul>" +
-			"<li><b>Mirror all</b>: for every galaxy (painted cells, the center's cells, a colored area) adds the walls symmetric to the walls already there, again while anything gets added. The border counts as a wall. All of it is one move.</li>" +
+			"<li><b>Mirror all</b>: puts walls between cells of different centers (and between a center's cell and a cell of another color), then for every galaxy (painted cells, the center's cells, a colored area) adds the walls symmetric to the walls already there, again while anything gets added. The border counts as a wall. All of it is one move.</li>" +
 			"<li><b>Hint</b>, step by step: where to look, what follows, why.</li>" +
 			"<li><b>Error tail</b>: the first wrong move and every move after it.</li>" +
 			"<li><b>Contradiction</b>: a minimal set of your marks that break the rules, and the chain of deductions.</li></ul>",
@@ -211,7 +211,7 @@ const TEXTS = {
 		r_contradiction_vertex: "A contradiction: exactly one wall around a vertex, so a wall ends there.",
 		hint: "Hint",
 		mirror_all: "Mirror all",
-		mirror_all_title: "For every galaxy, add the walls symmetric to the known ones, while anything gets added",
+		mirror_all_title: "Put walls between cells of different centers, and for every galaxy add the walls symmetric to the known ones, while anything gets added",
 		tail: "Error tail",
 		contra: "Contradiction",
 		tab_gen: "Generate",
