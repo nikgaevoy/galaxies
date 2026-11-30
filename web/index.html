@@ -54,43 +54,40 @@
 <div id="panel"></div>
 
 <dialog id="dlg-new">
-	<div class="tabs">
-		<button data-tab="gen" data-t="tab_gen"></button>
-		<button data-tab="import" data-t="tab_import"></button>
-		<button data-tab="bookmarklet" data-t="tab_bookmarklet"></button>
-		<button data-close>✕</button>
+	<div class="tabs"><h2 data-t="new_game" style="flex:1"></h2><button data-close>✕</button></div>
+	<div class="seg dtabs">
+		<button data-tab="gen"><span data-t="tab_gen"></span></button>
+		<button data-tab="import"><span data-t="tab_import"></span></button>
+		<button data-tab="bookmarklet"><span data-t="tab_bookmarklet"></span></button>
 	</div>
-	<section data-pane="gen">
-		<div>
-			<label><span data-t="size"></span>
-				<select id="gen-size">
-					<option value="5x5">5×5</option>
-					<option value="7x7" selected>7×7</option>
-					<option value="10x10">10×10</option>
-					<option value="15x15">15×15</option>
-					<option value="20x20">20×20</option>
-					<option value="custom" data-t="custom"></option>
-				</select>
-			</label>
-			<span id="gen-custom" hidden>
-				<input type="number" id="gen-w" min="2" max="30" value="12"> ×
-				<input type="number" id="gen-h" min="2" max="30" value="12">
+	<section data-pane="gen" class="form">
+		<label for="gen-size" data-t="size"></label>
+		<div class="fields">
+			<select id="gen-size">
+				<option value="5x5">5×5</option>
+				<option value="7x7" selected>7×7</option>
+				<option value="10x10">10×10</option>
+				<option value="15x15">15×15</option>
+				<option value="20x20">20×20</option>
+				<option value="custom" data-t="custom"></option>
+			</select>
+			<span id="gen-custom" class="wh" hidden>
+				<input type="number" id="gen-w" min="2" max="30" value="12" inputmode="numeric" aria-label="width">
+				<span>×</span>
+				<input type="number" id="gen-h" min="2" max="30" value="12" inputmode="numeric" aria-label="height">
 			</span>
 		</div>
-		<div>
-			<label><span data-t="difficulty"></span>
-				<select id="gen-level">
-					<option value="local" data-t="level_local"></option>
-					<option value="connectivity" data-t="level_connectivity" selected></option>
-					<option value="trial" data-t="level_trial"></option>
-					<option value="search" data-t="level_search"></option>
-				</select>
-			</label>
+		<label for="gen-level" data-t="difficulty"></label>
+		<div class="fields">
+			<select id="gen-level">
+				<option value="local" data-t="level_local"></option>
+				<option value="connectivity" data-t="level_connectivity" selected></option>
+				<option value="trial" data-t="level_trial"></option>
+				<option value="search" data-t="level_search"></option>
+			</select>
 		</div>
-		<div>
-			<label><input type="checkbox" id="gen-holes"> <span data-t="gen_holes"></span></label>
-		</div>
-		<p><button id="gen-go" class="primary" data-t="generate"></button></p>
+		<label class="full"><input type="checkbox" id="gen-holes"> <span data-t="gen_holes"></span></label>
+		<div class="full"><button id="gen-go" class="primary" data-t="generate"></button></div>
 	</section>
 	<section data-pane="import" hidden>
 		<p class="muted" data-t="import_help"></p>

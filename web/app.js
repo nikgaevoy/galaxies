@@ -411,6 +411,44 @@ function computeColors() {
 	S.colors = color.map((h) => PALETTE[h]);
 }
 
+/** The 5×5 example in the rules: the galaxy of each cell as a letter, the
+ * centers in doubled coordinates and the colors of the galaxies. */
+const EXAMPLE = {
+	size: 5,
+	owner: "BAAAABCCDDBCCDEBFFDEFFDDE",
+	centers: [[0, 5], [3, 0], [3, 3], [5, 6], [6, 8], [7, 2]],
+	colors: ["#4363d8", "#f58231", "#3cb44b", "#e6194b", "#ffe119", "#911eb4"],
+};
+
+/** The rules example as an SVG: the puzzle or, if `solved`, its solution. */
+function exampleSvg(solved) {
+	const { size: n, owner, centers, colors } = EXAMPLE;
+	const cs = 22;
+	const pad = 3;
+	const side = 2 * pad + n * cs;
+	const k = (r, c) => owner.charCodeAt(r * n + c) - 65;
+	const at = (i) => pad + i * cs;
+	let fills = "";
+	let grid = "";
+	let walls = "";
+	for (let r = 0; r < n; r++)
+		for (let c = 0; c < n; c++) {
+			if (solved) fills += `<rect x="${at(c)}" y="${at(r)}" width="${cs}" height="${cs}" style="fill:${colors[k(r, c)]};fill-opacity:.42"/>`;
+			const right = `M${at(c + 1)} ${at(r)}V${at(r + 1)}`;
+			const down = `M${at(c)} ${at(r + 1)}H${at(c + 1)}`;
+			if (c + 1 < n) solved && k(r, c) !== k(r, c + 1) ? (walls += right) : (grid += right);
+			if (r + 1 < n) solved && k(r, c) !== k(r + 1, c) ? (walls += down) : (grid += down);
+		}
+	return (
+		`<svg viewBox="0 0 ${side} ${side}" width="${side}" height="${side}" role="img">${fills}` +
+		`<path d="${grid}" style="stroke:var(--grid);stroke-dasharray:2 3"/>` +
+		`<path d="${walls}" style="fill:none;stroke:var(--wall);stroke-width:3;stroke-linecap:round"/>` +
+		`<rect x="${pad}" y="${pad}" width="${n * cs}" height="${n * cs}" style="fill:none;stroke:var(--wall);stroke-width:3"/>` +
+		centers.map(([r, c]) => `<circle cx="${at(c / 2 + 0.5)}" cy="${at(r / 2 + 0.5)}" r="4.5" style="fill:#fff;stroke:#111;stroke-width:1.5"/>`).join("") +
+		`</svg>`
+	);
+}
+
 function galaxyColor(k) {
 	return S.colors[k];
 }
@@ -661,7 +699,7 @@ function completedGalaxies(owner) {
 
 /** Dashed lines from the symmetry tool's cell through each unfinished
  * galaxy's center to the mirror cell (if on the grid). A painted cell shows
- * only its own galaxy. Mirrors painted in another color are dimmed. */
+ * only its own galaxy. Mirrors that cannot be in the galaxy are dimmed. */
 function symOverlay(owner) {
 	const c = S.symCell;
 	if (S.tool !== "sym" || c === null) return "";
@@ -678,9 +716,12 @@ function symOverlay(owner) {
 		const [mr, mc] = cellRC(m);
 		const x1 = PAD + (mc + 0.5) * CS;
 		const y1 = PAD + (mr + 0.5) * CS;
-		const dim = S.paint[m] >= 0 && S.paint[m] !== k ? ";opacity:.3" : "";
+		// Dim mirrors that plainly cannot be in galaxy k: another center's
+		// cell, a cell painted another color, or a closed area of another galaxy.
+		const other = (g) => g >= 0 && g !== k;
+		const dim = other(S.centerOf[m]) || other(S.paint[m]) || other(owner[m]) ? ";opacity:.3" : "";
 		const color = galaxyColor(k);
-		out += `<line class="symline" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" style="stroke:${color}${dim}"/>`;
+		out += `<line class="symline" data-k="${k}" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" style="stroke:${color}${dim}"/>`;
 		out += `<rect x="${x1 - CS * 0.2}" y="${y1 - CS * 0.2}" width="${CS * 0.4}" height="${CS * 0.4}" rx="4" style="fill:${color};stroke:#222;stroke-width:1${dim}"/>`;
 	});
 	return out;
@@ -1341,7 +1382,7 @@ function applyTexts() {
 	for (const el of document.querySelectorAll("[data-t-title]")) el.title = t(el.dataset.tTitle);
 	$("btn-lang").textContent = S.lang === "ru" ? "EN" : "RU";
 	for (const b of document.querySelectorAll("#tools [data-tool]")) b.classList.toggle("on", b.dataset.tool === S.tool);
-	$("rules-text").innerHTML = t("rules_html");
+	$("rules-text").innerHTML = t("rules_html", { puzzle: exampleSvg(false), solution: exampleSvg(true) });
 	$("brush-sym").checked = S.sym;
 	if (S.p) updateBrushBar();
 	$("bm-code").value = BOOKMARKLET;

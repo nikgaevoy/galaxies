@@ -318,8 +318,8 @@ dialog {
 	border-radius: 12px;
 	background: var(--panel);
 	color: var(--fg);
-	width: min(560px, 94vw);
-	padding: 14px;
+	width: min(560px, 96vw);
+	padding: 14px 12px;
 }
 
 dialog::backdrop {
@@ -379,7 +379,54 @@ dialog input[type="number"] {
 }
 
 dialog input[type="number"] {
-	width: 64px;
+	width: 3.2em;
+}
+
+/* Tabs of the New game dialog: one segmented row across the dialog. */
+dialog .dtabs {
+	display: flex;
+	width: 100%;
+	margin-bottom: 14px;
+}
+
+/* Widths follow the labels, so a long one still fits on a narrow screen. */
+dialog .dtabs button {
+	flex: 1 1 auto;
+	font-size: 14px;
+	padding: 6px 4px;
+	min-height: 38px;
+	justify-content: center;
+}
+
+/* Generator settings: captions on the left, fields on the right. */
+dialog .form {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 10px;
+	align-items: center;
+}
+
+dialog .form > label {
+	margin: 0;
+}
+
+dialog .form .full {
+	grid-column: 1 / -1;
+}
+
+dialog .form .fields {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+/* Width × height wraps only as a whole. */
+dialog .wh {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
 }
 
 .error {
@@ -470,6 +517,44 @@ label.check {
 
 #rules-text li {
 	margin: 3px 0;
+}
+
+#rules-text p {
+	margin: 4px 0;
+}
+
+#rules-text .example {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 12px;
+	margin: 10px 0 4px;
+	color: var(--muted);
+}
+
+/* The two pictures shrink rather than overflow. */
+#rules-text figure {
+	flex: 0 1 auto;
+	min-width: 0;
+	margin: 0;
+	text-align: center;
+	font-size: 13px;
+}
+
+#rules-text figure svg {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	margin-bottom: 2px;
+}
+
+#rules-text details {
+	margin-top: 10px;
+}
+
+#rules-text summary {
+	cursor: pointer;
+	color: var(--accent);
 }
 
 #board.solved .grid {

@@ -127,6 +127,46 @@ async function run(browser, name, contextOptions) {
 	}, cell);
 	check(lines[0] === lines[1] && lines[0] > 0, `${name}: dashed lines to every mirror on the grid (${lines})`);
 	await page.screenshot({ path: `/tmp/galaxies-ui/${name}-mirror.png` });
+	// Mirrors that cannot be in the galaxy are dim: another center's cell
+	// (its area still open), or a closed area of another galaxy (galaxy 5,
+	// outlined above; its paint is lifted for a while, its walls stay);
+	// other mirrors are not.
+	const dims = await page.evaluate(() => {
+		const keep = S.symCell;
+		const painted = Int32Array.from(S.paint);
+		S.paint.fill(-1);
+		const owner = galaxyFills();
+		const done = completedGalaxies(owner);
+		const find = (pred) => {
+			for (let c = 0; c < S.paint.length; c++) {
+				if (S.paint[c] >= 0 || owner[c] >= 0) continue;
+				for (let k = 0; k < S.p.centers.length; k++) {
+					const m = mirrorCell(c, k);
+					if (!done.has(k) && m >= 0 && S.paint[m] < 0 && pred(m, k)) return [c, k];
+				}
+			}
+			return null;
+		};
+		const dim = (ck) => {
+			if (!ck) return null;
+			S.symCell = ck[0];
+			render();
+			const line = document.querySelector(`#board .symline[data-k="${ck[1]}"]`);
+			return { at: ck, dim: !!line && /opacity/.test(line.getAttribute("style")) };
+		};
+		const r = {
+			center: dim(find((m, k) => S.centerOf[m] >= 0 && S.centerOf[m] !== k && owner[m] < 0)),
+			closed: dim(find((m, k) => owner[m] >= 0 && owner[m] !== k && S.centerOf[m] < 0)),
+			free: dim(find((m) => owner[m] < 0 && S.centerOf[m] < 0)),
+		};
+		S.paint.set(painted);
+		S.symCell = keep;
+		render();
+		return r;
+	});
+	check(dims.center?.dim === true, `${name}: a mirror on another center's cell is dim (${JSON.stringify(dims.center)})`);
+	check(dims.closed?.dim === true, `${name}: a mirror in another galaxy's closed area is dim (${JSON.stringify(dims.closed)})`);
+	check(dims.free?.dim === false, `${name}: a free mirror is not dim (${JSON.stringify(dims.free)})`);
 	await tap(await cellPt(cell));
 	check((await page.locator("#board .symline").count()) === 0, `${name}: tapping the cell again hides them`);
 	await tap(await cellPt(cell));
@@ -341,6 +381,36 @@ async function layout(browser) {
 				[lang, zoom],
 			);
 			check(r.oneRow && r.overflow <= 0 && r.helpFits, `layout ${label} ${lang}: tools and undo/redo on one row, help fits, no overflow (${JSON.stringify(r)})`);
+
+			// The New game dialog: tabs on one row, uncut; width × height
+			// never split, and next to the size unless the text is large.
+			await page.click("#btn-new");
+			await page.selectOption("#gen-size", "custom");
+			const d = await page.evaluate(() => {
+				const box = (el) => (typeof el === "string" ? document.querySelector(el) : el).getBoundingClientRect();
+				const tabs = [...document.querySelectorAll("#dlg-new [data-tab] span")];
+				const dlg = box("#dlg-new");
+				return {
+					tabsRow: new Set(tabs.map((s) => Math.round(box(s).top))).size === 1,
+					tabsUncut: tabs.every((s) => s.scrollWidth <= s.clientWidth),
+					whTogether: Math.abs(box("#gen-w").top - box("#gen-h").top) < 2,
+					whNextToSize: Math.abs(box("#gen-w").top - box("#gen-size").top) < 6,
+					inside: ["#gen-size", "#gen-h", "#gen-level", "#gen-go"].every((id) => box(id).right <= dlg.right),
+				};
+			});
+			check(d.tabsRow && d.tabsUncut && d.whTogether && d.inside && (zoom > 1 || d.whNextToSize), `layout ${label} ${lang}: New game dialog fits (${JSON.stringify(d)})`);
+			if (lang === "ru") await page.screenshot({ path: `/tmp/galaxies-ui/new-${label.replace(/[ ,]+/g, "-")}.png` });
+			await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach((dl) => dl.close()));
+
+			// The rules: a picture of the example, the details folded.
+			await page.click("#btn-rules");
+			const rules = await page.evaluate(() => ({
+				pictures: document.querySelectorAll("#rules-text .example svg").length,
+				folded: !document.querySelector("#rules-text details").open,
+				fits: document.querySelector("#dlg-rules").scrollWidth <= document.querySelector("#dlg-rules").clientWidth,
+			}));
+			check(rules.pictures === 2 && rules.folded && rules.fits, `layout ${label} ${lang}: rules show the example and fold the details (${JSON.stringify(rules)})`);
+			await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach((dl) => dl.close()));
 		}
 		await page.screenshot({ path: `/tmp/galaxies-ui/layout-${label.replace(/[ ,]+/g, "-")}.png` });
 		await context.close();

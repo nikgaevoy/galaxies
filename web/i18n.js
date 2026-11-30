@@ -18,31 +18,29 @@ const TEXTS = {
 		not_connected: "Клетки этого цвета не образуют связную область — сначала докрасьте её.",
 		gen_holes: "Разрешить галактики с дырами",
 		rules_title: "Правила и управление",
-		rules_heading: "Galaxies: правила и управление",
+		rules_heading: "Как играть в Galaxies",
 		auto_wall: "Эта стена следует из раскраски: сотрите покраску, чтобы её убрать.",
 		rules_html:
-			"<h3>Правила</h3><ul>" +
-			"<li>Разделите поле на области — галактики.</li>" +
-			"<li>В каждой галактике ровно один центр (кружок). Центр может стоять в клетке, на ребре (стороне клетки) или в узле (углу клетки).</li>" +
-			"<li>Галактика симметрична относительно своего центра: при повороте на 180° вокруг центра она переходит сама в себя.</li>" +
-			"<li>Галактика — связная область.</li></ul>" +
-			"<h3>Управление</h3><ul>" +
-			"<li><b>Стена</b> — коснитесь ребра между клетками. <b>Крестик</b> отмечает, что стены нет. Мышью можно вести по нескольким рёбрам; правая кнопка мыши ставит другую отметку (крестик вместо стены и наоборот).</li>" +
-			"<li><b>Кисть</b> — коснитесь центра или его клетки: будет выбран цвет этой галактики, а клетки центра покрасятся сами (в другой цвет их покрасить нельзя). Красьте клетки касанием (мышью можно и протягиванием); повторное касание (или правая кнопка мыши) стирает покраску. «Симметрично» красит и симметричную клетку.</li>" +
-			"<li>«Отразить стены» достраивает стены, симметричные стенам вокруг клеток выбранного цвета; «Обвести» ставит стены по всей границе этих клеток, если они образуют связную область. На телефоне кисть красит только касанием, так что доску можно прокручивать.</li>" +
-			"<li><b>Оси</b> — коснитесь клетки: пунктирные линии через центры незаконченных галактик покажут её симметричные клетки (линия тусклая, если симметричная клетка уже покрашена в другой цвет).</li>" +
-			"<li>Кнопка «?» на панели кисти ставит в клетку знак вопроса вместо цвета — пометка «про эту клетку важно понять». Подсказка в первую очередь говорит о таких клетках (среди одинаково лёгких выводов).</li>" +
-			"<li>Между клетками разных цветов стены появляются сами и исчезают, если снять покраску; стены, поставленные вручную, остаются.</li>" +
-			"<li>Рёбра внутри центра не нажимаются: стены там не бывает.</li>" +
-			"<li>Отмена и повтор — стрелки или Ctrl+Z / Ctrl+Y. Клавиши W, X, B, S — стена, крестик, кисть, оси; H — подсказка.</li></ul>" +
-			"<h3>Уровни сложности</h3><ul>" +
-			"<li><b>Лёгкий</b> — хватает простых правил. <b>Средний</b> — нужны рассуждения о связности. <b>Сложный</b> — нужно несколько пробных предположений («если бы клетка была в этой галактике, вышло бы противоречие»). <b>Очень сложный</b> — таких предположений нужно 8 и больше или не хватает даже их. Сколько их нужно текущему пазлу, написано в меню «Ещё».</li></ul>" +
-			"<h3>Помощь</h3><ul>" +
-			"<li><b>Отразить всё</b> — ставит стены между клетками разных центров (и между клеткой центра и клеткой другого цвета), затем для каждой галактики (покрашенные клетки, клетки центра, закрашенная область) достраивает стены, симметричные уже стоящим, и повторяет, пока что-то добавляется. Край поля считается стеной. Всё это — один ход.</li>" +
-			"<li><b>Подсказка</b> — по шагам: куда смотреть, что следует, почему.</li>" +
-			"<li><b>Хвост ошибок</b> — подсвечивает первый неверный ход и все ходы после него.</li>" +
-			"<li><b>Противоречие</b> — показывает минимальный набор ваших отметок, которые вместе нарушают правила, и цепочку выводов.</li></ul>",
+			"<h3>Правила</h3>" +
+			"<p>Разделите поле на галактики — куски из клеток:</p><ul>" +
+			"<li>в каждой галактике ровно один кружок — её центр (он стоит в клетке, на линии или на пересечении линий);</li>" +
+			"<li>галактика симметрична относительно центра: если повернуть её на пол-оборота вокруг кружка, она совпадёт сама с собой;</li>" +
+			"<li>каждая галактика — один цельный кусок.</li></ul>" +
+			"<div class=\"example\"><figure>{puzzle}<figcaption>Задача</figcaption></figure><span>→</span><figure>{solution}<figcaption>Решение</figcaption></figure></div>" +
+			"<h3>Как играть</h3><ul>" +
+			"<li><b>Стена</b>: коснитесь линии между клетками. <b>Крестик</b> — пометка «здесь стены нет».</li>" +
+			"<li><b>Кисть</b>: коснитесь кружка, чтобы взять его цвет, и красьте клетки. Между разными цветами стены появятся сами.</li>" +
+			"<li><b>Оси</b>: коснитесь клетки — пунктир покажет симметричные ей клетки.</li>" +
+			"<li>Не знаете, что дальше? Нажмите «Подсказка».</li></ul>" +
+			"<details><summary>Подробнее</summary><ul>" +
+			"<li>Мышью можно вести по нескольким линиям; правая кнопка ставит крестик вместо стены и наоборот.</li>" +
+			"<li>Кисть: повторное касание стирает цвет; «симметрично» красит заодно и симметричную клетку; «?» помечает клетку, с которой хочется разобраться, — подсказка начнёт с неё. «Отразить стены» достраивает стены, симметричные стенам вокруг клеток выбранного цвета, «Обвести» обводит эти клетки стеной.</li>" +
+			"<li><b>Отразить всё</b> ставит очевидные стены: между клетками разных центров и симметричные уже поставленным.</li>" +
+			"<li><b>Хвост ошибок</b> подсвечивает первый неверный ход и все ходы после него. <b>Противоречие</b> показывает, какие ваши отметки не могут быть верны одновременно.</li>" +
+			"<li>Уровни: <b>лёгкий</b> — хватает простых правил; <b>средний</b> — нужно следить, чтобы галактики оставались цельными; <b>сложный</b> — иногда приходится пробовать варианты; <b>очень сложный</b> — пробовать приходится много.</li>" +
+			"<li>Клавиши: Ctrl+Z / Ctrl+Y — отмена и повтор; W, X, B, S — стена, крестик, кисть, оси; H — подсказка.</li></ul></details>",
 		new: "Новый",
+		new_game: "Новая игра",
 		undo: "Отменить (Ctrl+Z)",
 		redo: "Повторить (Ctrl+Y)",
 		more: "Ещё",
@@ -63,7 +61,7 @@ const TEXTS = {
 		mirror_all_title: "Поставить стены между клетками разных центров и для каждой галактики достроить стены, симметричные уже известным, пока что-то добавляется",
 		tail: "Хвост ошибок",
 		contra: "Противоречие",
-		tab_gen: "Сгенерировать",
+		tab_gen: "Генератор",
 		tab_import: "Вставить",
 		tab_bookmarklet: "Букмарклет",
 		size: "Размер",
@@ -169,31 +167,29 @@ const TEXTS = {
 		not_connected: "The cells of this color are not connected: paint the area first.",
 		gen_holes: "Galaxies with holes",
 		rules_title: "Rules and controls",
-		rules_heading: "Galaxies: rules and controls",
+		rules_heading: "How to play Galaxies",
 		auto_wall: "This wall comes from your painting: erase the paint to remove it.",
 		rules_html:
-			"<h3>Rules</h3><ul>" +
-			"<li>Divide the grid into regions: galaxies.</li>" +
-			"<li>Each galaxy has exactly one center (a circle). A center lies in a cell, on an edge or on a vertex.</li>" +
-			"<li>A galaxy is symmetric about its center: rotating it by 180° around the center gives the same region.</li>" +
-			"<li>A galaxy is connected.</li></ul>" +
-			"<h3>Controls</h3><ul>" +
-			"<li><b>Wall</b>: tap an edge between cells. A <b>cross</b> marks that there is no wall. With a mouse you can drag along several edges; the right button places the other mark.</li>" +
-			"<li><b>Brush</b>: tap a center or its cell to pick its color; the center's cells are painted at once (they never take another color). Paint cells by tapping (with a mouse, also by dragging); tap again (or use the right button) to erase. “Symmetric” paints the mirror cell too.</li>" +
-			"<li>“Mirror walls” adds the walls symmetric to those around the cells of the chosen color; “Outline” walls in the whole border of those cells if they are connected. On a phone the brush paints by taps only, so the board can be scrolled.</li>" +
-			"<li><b>Mirror</b>: tap a cell; dashed lines through the centers of unfinished galaxies show its mirror cells (dim where another color is already there).</li>" +
-			"<li>The “?” button on the brush bar puts a question mark in a cell instead of a color: “I want to understand this cell”. Hints talk about such cells first (among equally easy deductions).</li>" +
-			"<li>Walls appear by themselves between cells of different colors and go away when you erase the paint; walls you placed by hand stay.</li>" +
-			"<li>Edges inside a center can't be clicked: there is never a wall there.</li>" +
-			"<li>Undo and redo: the arrows or Ctrl+Z / Ctrl+Y. Keys W, X, B, S: wall, cross, brush, mirror; H: hint.</li></ul>" +
-			"<h3>Difficulty</h3><ul>" +
-			"<li><b>Easy</b>: simple rules suffice. <b>Medium</b>: reasoning about connectivity is needed. <b>Hard</b>: a few trial assumptions are needed (“if this cell were in that galaxy, a contradiction would follow”). <b>Very hard</b>: 8 or more such assumptions, or even they are not enough. The “More” menu tells how many the current puzzle needs.</li></ul>" +
-			"<h3>Help</h3><ul>" +
-			"<li><b>Mirror all</b>: puts walls between cells of different centers (and between a center's cell and a cell of another color), then for every galaxy (painted cells, the center's cells, a colored area) adds the walls symmetric to the walls already there, again while anything gets added. The border counts as a wall. All of it is one move.</li>" +
-			"<li><b>Hint</b>, step by step: where to look, what follows, why.</li>" +
-			"<li><b>Error tail</b>: the first wrong move and every move after it.</li>" +
-			"<li><b>Contradiction</b>: a minimal set of your marks that break the rules, and the chain of deductions.</li></ul>",
+			"<h3>Rules</h3>" +
+			"<p>Divide the grid into galaxies, pieces made of cells:</p><ul>" +
+			"<li>each galaxy contains exactly one circle, its center (in a cell, on a line or where lines cross);</li>" +
+			"<li>a galaxy is symmetric about its center: turned half a turn around the circle, it stays the same;</li>" +
+			"<li>each galaxy is one connected piece.</li></ul>" +
+			"<div class=\"example\"><figure>{puzzle}<figcaption>Puzzle</figcaption></figure><span>→</span><figure>{solution}<figcaption>Solution</figcaption></figure></div>" +
+			"<h3>How to play</h3><ul>" +
+			"<li><b>Wall</b>: tap a line between cells. A <b>cross</b> marks “no wall here”.</li>" +
+			"<li><b>Brush</b>: tap a circle to take its color, then paint cells. Walls between different colors appear by themselves.</li>" +
+			"<li><b>Mirror</b>: tap a cell; dashed lines show the cells symmetric to it.</li>" +
+			"<li>Stuck? Press “Hint”.</li></ul>" +
+			"<details><summary>More</summary><ul>" +
+			"<li>With a mouse you can drag along several lines; the right button places a cross instead of a wall and vice versa.</li>" +
+			"<li>Brush: tap again to erase; “symmetric” also paints the mirror cell; “?” marks a cell you want to figure out, and hints start with it. “Mirror walls” adds the walls symmetric to those around the cells of the chosen color, “Outline” walls those cells in.</li>" +
+			"<li><b>Mirror all</b> places the obvious walls: between cells of different centers, and symmetric to walls already placed.</li>" +
+			"<li><b>Error tail</b> highlights the first wrong move and every move after it. <b>Contradiction</b> shows which of your marks cannot all be right.</li>" +
+			"<li>Levels: <b>easy</b>: simple rules suffice; <b>medium</b>: you need to keep galaxies in one piece; <b>hard</b>: sometimes you have to try options; <b>very hard</b>: you have to try a lot.</li>" +
+			"<li>Keys: Ctrl+Z / Ctrl+Y undo and redo; W, X, B, S: wall, cross, brush, mirror; H: hint.</li></ul></details>",
 		new: "New",
+		new_game: "New game",
 		undo: "Undo (Ctrl+Z)",
 		redo: "Redo (Ctrl+Y)",
 		more: "More",
