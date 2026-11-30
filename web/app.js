@@ -574,6 +574,22 @@ function badge(i) {
 
 function stepOverlay(o, cells, edges, rings) {
 	const { list, step: s } = current(o);
+	const top = o.nav[o.nav.length - 1];
+	if (top.story) {
+		// What the trial has imagined so far: cells put in a galaxy, outlined
+		// with dashes in its color, and walls, dashed.
+		for (const p of list.slice(0, top.idx)) {
+			if (p.edges.length) {
+				if (!p.positive && p.kind !== "contradiction") for (const e of p.edges) edges += edgeMark(e, css("--wall"), true, 4);
+			} else if (p.positive && p.galaxy !== null && p.galaxy !== undefined) {
+				for (const c of p.cells) {
+					const [r, cc] = cellRC(c);
+					const color = galaxyColor(p.galaxy);
+					cells += `<rect x="${PAD + cc * CS + 3}" y="${PAD + r * CS + 3}" width="${CS - 6}" height="${CS - 6}" style="fill:${color};fill-opacity:.35;stroke:${color};stroke-width:3;stroke-dasharray:5 4"/>`;
+				}
+			}
+		}
+	}
 	const conflict = s.kind === "contradiction";
 	for (const c of s.premise_cells) cells += cellRect(c, css("--premise"));
 	if (!s.edges.length || conflict) {
@@ -1043,7 +1059,9 @@ function isOtherCenterCell(c, k) {
 function stepText(s) {
 	switch (s.kind) {
 		case "rule":
+			if (s.rule === "trial" && s.edges.length) return t(s.positive ? "r_trial_nowall" : "r_trial_wall");
 			if (s.rule === "trial") return t(s.positive ? "r_trial_in" : "r_trial");
+			if (s.rule === "assumption" && s.edges.length) return t(s.positive ? "r_assumption_nowall" : "r_assumption_wall");
 			if (s.rule === "nowall" && !s.premise_cells.length) return t("r_nowall_geom");
 			if (s.rule === "symmetry" && isOtherCenterCell(s.premise_cells[0], s.galaxy)) return t("r_symmetry_center");
 			if (s.rule === "separate" && !s.premise_cells.length) return t("r_separate_geom");
@@ -1070,7 +1088,17 @@ function galaxySwatch(k) {
 
 function stepsNav(o) {
 	const { list, step } = current(o);
-	let html = `<p>${galaxySwatch(step.galaxy)}${esc(stepText(step))}</p>`;
+	const top = o.nav[o.nav.length - 1];
+	let html = "";
+	if (top.story) {
+		// A trial, told from the assumption to the contradiction.
+		html += `<p class="muted">${esc(t("story_step", { i: top.idx + 1, n: list.length }))}</p>`;
+	}
+	html += `<p>${galaxySwatch(step.galaxy)}${esc(stepText(step))}</p>`;
+	if (top.story) {
+		html += `<p><button data-act="prev" title="${esc(t("story_prev"))}"${top.idx ? "" : " disabled"}>◀</button> ` +
+			`<button data-act="next" class="primary"${top.idx + 1 < list.length ? "" : " disabled"}>${esc(t("story_next"))} ▶</button></p>`;
+	}
 	if (step.premise_steps.length) {
 		html += `<p class="muted">${esc(t("follows_from"))}</p><ol class="premises">`;
 		const shown = o.showAll ? step.premise_steps.length : 5;
@@ -1083,8 +1111,13 @@ function stepsNav(o) {
 			html += `<p><button data-act="all">${esc(t("show_all", { n: step.premise_steps.length - shown }))}</button></p>`;
 		}
 	}
-	if (step.kind === "rule" && step.rule === "trial" && step.inner.length) {
+	const isTrial = (p) => p.kind === "rule" && p.rule === "trial" && p.inner.length;
+	if (isTrial(step)) {
 		html += `<p><button data-act="inner">${esc(t("show_trial"))}</button></p>`;
+	} else if (o.nav.length === 1) {
+		// The trial deep in the chain, at hand.
+		const j = list.findIndex(isTrial);
+		if (j >= 0) html += `<p><button data-act="story" data-step="${j}">${esc(t("show_trial"))}</button></p>`;
 	}
 	if (o.nav.length > 1) html += `<p><button data-act="back">◀ ${esc(t("back"))}</button></p>`;
 	return html + legend();
@@ -1097,14 +1130,18 @@ $("panel").addEventListener("click", (ev) => {
 	if (act === "all" && o) {
 		o.showAll = true;
 		refreshPanel();
-	} else if (["why", "inner", "back"].includes(act) && o && o.nav) {
+	} else if (["why", "inner", "story", "back", "prev", "next"].includes(act) && o && o.nav) {
 		o.showAll = false;
 		const top = o.nav[o.nav.length - 1];
 		if (act === "why") o.nav.push({ list: top.list, idx: +ev.target.closest("[data-step]").dataset.step });
 		else if (act === "inner") {
-			const inner = top.list[top.idx].inner;
-			o.nav.push({ list: inner, idx: inner.length - 1 });
-		} else o.nav.pop();
+			// From the assumption on, step by step.
+			o.nav.push({ list: top.list[top.idx].inner, idx: 0, story: true });
+		} else if (act === "story") {
+			o.nav.push({ list: top.list[+ev.target.closest("[data-step]").dataset.step].inner, idx: 0, story: true });
+		} else if (act === "prev") top.idx = Math.max(0, top.idx - 1);
+		else if (act === "next") top.idx = Math.min(top.list.length - 1, top.idx + 1);
+		else o.nav.pop();
 		renderOverlay();
 		refreshPanel();
 	} else if (act === "hint-next") {

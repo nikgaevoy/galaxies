@@ -17,7 +17,9 @@ const USAGE: &str = "usage:
   galaxies stats WIDTH HEIGHT LEVEL N [old|new] [SINGLES%] [holes]
                                             galaxy sizes, grades and times of N generated puzzles
                                             (the old or the new generator, without holes by default)
-  galaxies sizes FILE...                    galaxy sizes of the corpus puzzles, by label";
+  galaxies sizes FILE...                    galaxy sizes of the corpus puzzles, by label
+  galaxies hints FILE [LIMIT]               solve each corpus puzzle (up to LIMIT) by taking hints;
+                                            sizes of the explanations of hints with trials";
 
 fn main() -> ExitCode {
 	let args: Vec<String> = std::env::args().skip(1).collect();
@@ -33,6 +35,8 @@ fn main() -> ExitCode {
 		["corpus", w, h, level, n, first] => cmd_corpus(w, h, level, n, first),
 		["stats", w, h, level, n, ref rest @ ..] => cmd_stats(w, h, level, n, rest),
 		["sizes", ref files @ ..] if !files.is_empty() => cmd_sizes(files),
+		["hints", file] => cmd_hints(file, usize::MAX),
+		["hints", file, limit] => cmd_hints(file, limit.parse().map_err(|e| format!("bad limit: {e}")).unwrap_or(usize::MAX)),
 		_ => Err(USAGE.to_string()),
 	};
 	match result {
@@ -345,6 +349,93 @@ fn cmd_sizes(files: &[&str]) -> Result<bool, String> {
 	}
 	for (label, s) in &by {
 		println!("{label:32} {:3} puzzles: {}", s.puzzles, s.summary());
+	}
+	Ok(true)
+}
+
+/// Explanation sizes of hints with trials.
+#[derive(Default)]
+struct TrialHints {
+	/// Per hint: steps in the chain, counting the steps inside trials.
+	total: Vec<usize>,
+	/// Per hint: trials in the chain.
+	trials: Vec<usize>,
+	/// Per trial: steps from the assumption to the contradiction.
+	inner: Vec<usize>,
+	/// Hints of every level.
+	hints: usize,
+	/// Hints without a deduction (only the solution says so).
+	unexplained: usize,
+	time_ms: f64,
+	max_ms: f64,
+}
+
+impl TrialHints {
+	fn summary(&self) -> String {
+		fn dist(v: &[usize]) -> String {
+			if v.is_empty() {
+				return "-".into();
+			}
+			let mut v = v.to_vec();
+			v.sort_unstable();
+			let at = |q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
+			format!("median {}, p90 {}, max {}", at(0.5), at(0.9), v[v.len() - 1])
+		}
+		format!(
+			"{} hints, {} with trials, {} unexplained; steps per hint: {}; trials per hint: {}; steps per trial: {}; {:.0} ms per hint (max {:.0})",
+			self.hints,
+			self.total.len(),
+			self.unexplained,
+			dist(&self.total),
+			dist(&self.trials),
+			dist(&self.inner),
+			self.time_ms / self.hints.max(1) as f64,
+			self.max_ms
+		)
+	}
+}
+
+fn cmd_hints(file: &str, limit: usize) -> Result<bool, String> {
+	use galaxies::{
+		assist::{self, Difficulty, HintOutcome, StepKind, Target},
+		engine::{Mark, MarkKind, Rule},
+	};
+	let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+	let mut by: std::collections::BTreeMap<String, TrialHints> = Default::default();
+	for line in text.lines().take(limit) {
+		let f: Vec<&str> = line.split_whitespace().collect();
+		if f.len() < 4 {
+			continue;
+		}
+		let p = parse_puzzle(f[3], f[1], f[2])?;
+		let label = if f[0].starts_with("gen-") { f[0].rsplit_once('-').map_or(f[0], |(a, _)| a) } else { f[0] };
+		let found = search::solve(&p, &[], 1);
+		let Some(solution) = found.solutions.first() else { continue };
+		let stats = by.entry(label.to_string()).or_default();
+		let mut marks: Vec<Mark> = Vec::new();
+		loop {
+			let start = std::time::Instant::now();
+			let outcome = assist::hint(&p, solution, &marks);
+			let t = ms(start.elapsed());
+			stats.time_ms += t;
+			stats.max_ms = stats.max_ms.max(t);
+			let HintOutcome::Hint(h) = outcome else { break };
+			stats.hints += 1;
+			stats.unexplained += usize::from(h.difficulty == Difficulty::Search);
+			if h.difficulty == Difficulty::Trial {
+				let trials: Vec<_> = h.steps.iter().filter(|s| s.kind == StepKind::Rule(Rule::Trial)).collect();
+				stats.trials.push(trials.len());
+				stats.inner.extend(trials.iter().map(|s| s.inner.len()));
+				stats.total.push(h.steps.len() + trials.iter().map(|s| s.inner.len()).sum::<usize>());
+			}
+			marks.push(match h.target {
+				Target::Wall(edge) => Mark::Edge { edge, kind: MarkKind::Wall },
+				Target::Paint(cell, galaxy) => Mark::Paint { cell, galaxy },
+			});
+		}
+	}
+	for (label, s) in &by {
+		println!("{label:20} {}", s.summary());
 	}
 	Ok(true)
 }

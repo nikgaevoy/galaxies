@@ -240,6 +240,50 @@ async function run(browser, name, contextOptions, scale) {
 	console.log(`     ${name}: 30x30 hint in ${Date.now() - t0} ms`);
 	await page.screenshot({ path: `${out}/${name}-30x30.png` });
 
+	// A hard site puzzle played by hints up to one that needs a trial: the
+	// trial is told step by step, from the assumption to the contradiction.
+	const trialHint = await page.evaluate(() => {
+		setPuzzle(api({ cmd: "load", input: "bhzdnzqwkznzgzihzokomcri 10 10" }));
+		for (let i = 0; i < 300; i++) {
+			const t0 = performance.now();
+			const h = api(withMarks({ cmd: "hint" }));
+			if (h.status !== "hint") return null;
+			if (h.difficulty === "trial") return { ms: Math.round(performance.now() - t0) };
+			const tg = h.target;
+			if (tg.type === "wall") applyChanges([{ e: tg.edge, to: 1 }], false);
+			else applyChanges(paintChanges(tg.cell, tg.galaxy), false);
+		}
+		return null;
+	});
+	check(trialHint !== null, `${name}: a hint needs a trial (${JSON.stringify(trialHint)})`);
+	for (let l = 0; l < 3; l++) await page.click("#btn-hint");
+	await page.locator("#panel [data-act='story'], #panel [data-act='inner']").first().click();
+	const story = () =>
+		page.evaluate(() => {
+			const top = S.overlay.nav[S.overlay.nav.length - 1];
+			return {
+				story: !!top.story,
+				idx: top.idx,
+				n: top.list.length,
+				kind: top.list[top.idx].kind,
+				rule: top.list[top.idx].rule,
+				text: document.querySelector("#panel").innerText,
+				imagined: document.querySelectorAll("#g-over-cells rect[style*='dasharray'], #g-over-edges line[style*='dasharray']").length,
+			};
+		});
+	let st = await story();
+	check(st.story && st.idx === 0 && st.rule === "assumption", `${name}: the trial starts with the assumption (${st.idx + 1} of ${st.n})`);
+	check(/(Шаг|Step) 1 (из|of) \d+/.test(st.text), `${name}: the step counter shows`);
+	await page.click("#panel [data-act='next']");
+	st = await story();
+	check(st.idx === 1 && st.imagined > 0, `${name}: "next" goes on, the assumption stays on the board (${st.imagined})`);
+	await page.click("#panel [data-act='prev']");
+	check((await story()).idx === 0, `${name}: "previous" goes back`);
+	while (!(await page.locator("#panel [data-act='next']").isDisabled())) await page.click("#panel [data-act='next']");
+	st = await story();
+	check(st.idx === st.n - 1 && st.kind === "contradiction", `${name}: the last step is the contradiction`);
+	await page.screenshot({ path: `${out}/${name}-trial-story.png` });
+
 	check(errors.length === 0, `${name}: no page errors ${errors.join(" | ")}`);
 	await context.close();
 }
