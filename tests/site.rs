@@ -54,12 +54,12 @@ fn generated_unique_by_sat() {
 		(15, Difficulty::Search),
 		(20, Difficulty::Trial),
 	] {
-		for holes in [false, true] {
+		for (holes, merge) in [(false, false), (true, false), (false, true), (true, true)] {
 			for seed in 1..=8 {
-				let p = generate::generate_with(size, size, level, seed, generate::Options { holes, ..Default::default() });
+				let p = generate::generate_with(size, size, level, seed, generate::Options { holes, merge, ..Default::default() });
 				let report = solve(&p, true);
 				assert!(report.solution.is_some(), "{size} {level:?} {seed}: no solution");
-				assert!(report.other.is_none(), "{size} {level:?} holes {holes} seed {seed}: two solutions");
+				assert!(report.other.is_none(), "{size} {level:?} holes {holes} merge {merge} seed {seed}: two solutions");
 				count += 1;
 			}
 		}

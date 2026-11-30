@@ -85,8 +85,15 @@ fn handle(req: &Value) -> Result<Value, String> {
 			if !(2..=30).contains(&w) || !(2..=30).contains(&h) {
 				return Err("size must be from 2 to 30".into());
 			}
-			let holes = req["holes"].as_bool().unwrap_or(false);
-			let p = generate::generate_with(w, h, level, seed, generate::Options { holes, ..generate::Options::default() });
+			let mut options = generate::Options { holes: req["holes"].as_bool().unwrap_or(false), ..generate::Options::default() };
+			// The newer partition, with fewer single-cell galaxies.
+			if let Some(merge) = req["merge"].as_bool() {
+				options.merge = merge;
+			}
+			if let Some(singles) = req["singles"].as_u64() {
+				options.singles = singles.min(100) as usize;
+			}
+			let p = generate::generate_with(w, h, level, seed, options);
 			load(&formats::to_code(&p, &[]))
 		}
 		other => Err(format!("unknown command {other:?}")),

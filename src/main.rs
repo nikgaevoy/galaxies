@@ -13,7 +13,11 @@ const USAGE: &str = "usage:
                                             default propagate) and with the engine's search
   galaxies gen WIDTH HEIGHT LEVEL [SEEDS]   generate puzzles (LEVEL: local, connectivity, trial, search)
   galaxies corpus WIDTH HEIGHT LEVEL N [FIRST_SEED]
-                                            generated puzzles as corpus lines (label w h task hash)";
+                                            generated puzzles as corpus lines (label w h task hash)
+  galaxies stats WIDTH HEIGHT LEVEL N [old|new] [SINGLES%] [holes]
+                                            galaxy sizes, grades and times of N generated puzzles
+                                            (the old or the new generator, without holes by default)
+  galaxies sizes FILE...                    galaxy sizes of the corpus puzzles, by label";
 
 fn main() -> ExitCode {
 	let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,6 +31,8 @@ fn main() -> ExitCode {
 		["gen", w, h, level, seeds] => cmd_gen(w, h, level, seeds),
 		["corpus", w, h, level, n] => cmd_corpus(w, h, level, n, "1"),
 		["corpus", w, h, level, n, first] => cmd_corpus(w, h, level, n, first),
+		["stats", w, h, level, n, ref rest @ ..] => cmd_stats(w, h, level, n, rest),
+		["sizes", ref files @ ..] if !files.is_empty() => cmd_sizes(files),
 		_ => Err(USAGE.to_string()),
 	};
 	match result {
@@ -199,6 +205,146 @@ fn cmd_corpus(w: &str, h: &str, level: &str, n: &str, first: &str) -> Result<boo
 		let hash = found.solutions[0].site_hash(&p, &task);
 		println!("gen-{w}x{h}-{level}-{seed} {w} {h} {task} {hash}");
 		eprintln!("seed {seed}: {} galaxies, {d:?}, {trials} trials, {:.0} ms", p.num_galaxies(), ms(start.elapsed()));
+	}
+	Ok(true)
+}
+
+fn parse_level(level: &str) -> Result<galaxies::assist::Difficulty, String> {
+	use galaxies::assist::Difficulty;
+	match level {
+		"local" => Ok(Difficulty::Local),
+		"connectivity" => Ok(Difficulty::Connectivity),
+		"trial" => Ok(Difficulty::Trial),
+		"search" => Ok(Difficulty::Search),
+		_ => Err(format!("unknown level {level:?}")),
+	}
+}
+
+/// Galaxy size statistics of a set of puzzles.
+#[derive(Default)]
+struct Sizes {
+	puzzles: usize,
+	galaxies: usize,
+	cells: usize,
+	singles: usize,
+	small: usize,
+	max_singles: usize,
+}
+
+impl Sizes {
+	/// Adds a puzzle with these galaxy sizes.
+	fn add(&mut self, sizes: &[usize]) {
+		let singles = sizes.iter().filter(|&&n| n == 1).count();
+		self.puzzles += 1;
+		self.galaxies += sizes.len();
+		self.cells += sizes.iter().sum::<usize>();
+		self.singles += singles;
+		self.small += sizes.iter().filter(|&&n| n <= 2).count();
+		self.max_singles = self.max_singles.max(singles);
+	}
+
+	fn summary(&self) -> String {
+		let per = |x: usize| x as f64 / self.puzzles.max(1) as f64;
+		let share = |x: usize| 100.0 * x as f64 / self.galaxies.max(1) as f64;
+		format!(
+			"{:5.1} galaxies, size {:4.1}, singles {:4.1} ({:4.1}%, max {}), size <= 2 {:4.1}%",
+			per(self.galaxies),
+			self.cells as f64 / self.galaxies.max(1) as f64,
+			per(self.singles),
+			share(self.singles),
+			self.max_singles,
+			share(self.small)
+		)
+	}
+}
+
+/// The galaxy sizes of a puzzle's solution (`None` if there is none).
+fn galaxy_sizes(p: &Puzzle, owner: Option<&[usize]>) -> Option<Vec<usize>> {
+	let found;
+	let owner = match owner {
+		Some(o) => o,
+		None => {
+			found = search::solve(p, &[], 1);
+			&found.solutions.first()?.owner
+		}
+	};
+	let mut sizes = vec![0; p.num_galaxies()];
+	for &k in owner {
+		sizes[k] += 1;
+	}
+	Some(sizes)
+}
+
+fn cmd_stats(w: &str, h: &str, level: &str, n: &str, rest: &[&str]) -> Result<bool, String> {
+	use galaxies::{assist, generate};
+	let num = |s: &str| s.parse::<usize>().map_err(|e| format!("bad number {s:?}: {e}"));
+	let (w, h, n) = (num(w)?, num(h)?, num(n)?);
+	let target = parse_level(level)?;
+	let mut options = generate::Options { holes: false, ..generate::Options::default() };
+	for &arg in rest {
+		match arg {
+			"old" => options.merge = false,
+			"new" => options.merge = true,
+			"holes" => options.holes = true,
+			_ => options.singles = num(arg.trim_end_matches('%'))?,
+		}
+	}
+	let mut sizes = Sizes::default();
+	let mut grades = [0usize; 4];
+	let (mut trials_sum, mut time_sum, mut time_max) = (0, 0.0f64, 0.0f64);
+	for seed in 1..=n as u64 {
+		let start = std::time::Instant::now();
+		let p = generate::generate_with(w, h, target, seed, options);
+		let t = ms(start.elapsed());
+		time_sum += t;
+		time_max = time_max.max(t);
+		let found = search::solve(&p, &[], 2);
+		if found.solutions.len() != 1 {
+			return Err(format!("seed {seed}: {} solutions", found.solutions.len()));
+		}
+		let (d, trials) = assist::rate_detail(&p);
+		grades[assist::grade(d, trials) as usize] += 1;
+		trials_sum += trials;
+		sizes.add(&galaxy_sizes(&p, Some(&found.solutions[0].owner)).unwrap());
+	}
+	let want = match target {
+		galaxies::assist::Difficulty::Local => 0,
+		galaxies::assist::Difficulty::Connectivity => 1,
+		galaxies::assist::Difficulty::Trial => 2,
+		galaxies::assist::Difficulty::Search => 3,
+	};
+	println!(
+		"{w}x{h} {level} {}{}: {}; on target {}/{n} (grades {grades:?}), trials {:.1}, {:.0} ms avg, {:.0} max; all unique",
+		if options.merge { format!("new {}%", options.singles) } else { "old".into() },
+		if options.holes { " holes" } else { "" },
+		sizes.summary(),
+		grades[want],
+		trials_sum as f64 / n as f64,
+		time_sum / n as f64,
+		time_max,
+	);
+	Ok(true)
+}
+
+fn cmd_sizes(files: &[&str]) -> Result<bool, String> {
+	let mut by: std::collections::BTreeMap<String, Sizes> = Default::default();
+	for file in files {
+		let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+		for line in text.lines() {
+			let f: Vec<&str> = line.split_whitespace().collect();
+			if f.len() < 4 {
+				continue;
+			}
+			let p = parse_puzzle(f[3], f[1], f[2])?;
+			// Generated puzzles are labeled `gen-WxH-level-seed`.
+			let label = if f[0].starts_with("gen-") { f[0].rsplit_once('-').map_or(f[0], |(a, _)| a) } else { f[0] };
+			if let Some(s) = galaxy_sizes(&p, None) {
+				by.entry(format!("{file}: {label}")).or_default().add(&s);
+			}
+		}
+	}
+	for (label, s) in &by {
+		println!("{label:32} {:3} puzzles: {}", s.puzzles, s.summary());
 	}
 	Ok(true)
 }

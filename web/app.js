@@ -1263,7 +1263,7 @@ $("gen-go").addEventListener("click", () => {
 	const difficulty = $("gen-level").value;
 	closeDialog($("dlg-new"));
 	busy(t("generating"), () => {
-		const r = api({ cmd: "generate", width: w, height: h, difficulty, holes: $("gen-holes").checked, seed: Date.now() % 1e9 });
+		const r = api({ cmd: "generate", width: w, height: h, difficulty, holes: $("gen-holes").checked, merge: $("gen-merge").checked, seed: Date.now() % 1e9 });
 		if (r.error) return setPanel(() => `<p class="error">${esc(t("err_wasm", { msg: r.error }))}</p>`);
 		setPuzzle(r);
 		const want = { local: "easy", connectivity: "medium", trial: "hard", search: "very_hard" }[difficulty];
