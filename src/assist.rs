@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-	engine::{self, Cell, Engine, Fact, Galaxy, Level, Mark, MarkKind, ReasonId, Rule},
+	engine::{self, Cell, Engine, Fact, Galaxy, Level, Mark, MarkKind, ONLY_WEIGHT, ReasonId, Rule, step_weight},
 	puzzle::{Puzzle, Solution},
 };
 
@@ -57,6 +57,8 @@ pub struct Step {
 	pub inner: Vec<Step>,
 	/// Indices of the earlier steps that establish the facts this step uses.
 	pub premise_steps: Vec<usize>,
+	/// Whether all the step uses is in sight on the board.
+	pub in_sight: bool,
 }
 
 /// What a hint tells.
@@ -141,7 +143,7 @@ pub fn hint_focused(p: &Puzzle, solution: &Solution, marks: &[Mark], focus: &[Ce
 		})
 		.collect();
 	let open_cells: Vec<Cell> = (0..p.num_cells()).filter(|c| !painted.contains(c)).collect();
-	let mut engine = Engine::new(p, marks, Level::Local);
+	let mut engine = Engine::explaining(p, marks, Level::Local);
 	let mut trials = Trials::default();
 	for difficulty in [Difficulty::Local, Difficulty::Connectivity, Difficulty::Trial] {
 		match difficulty {
@@ -351,13 +353,18 @@ pub fn contradiction(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> Contrad
 }
 
 /// If the rules up to `difficulty` refute `marks`, the indices of the marks
-/// the refutation uses.
+/// the refutation uses (some refutation, not the simplest).
 fn refute(p: &Puzzle, marks: &[Mark], difficulty: Difficulty) -> Option<Vec<usize>> {
-	explain_refutation(p, marks, difficulty).map(|(_, used)| used)
+	refutation(Engine::new(p, marks, Level::Connectivity), difficulty).map(|(_, used)| used)
 }
 
+/// The simplest refutation of `marks` by the rules up to `difficulty`: its
+/// chain and the marks it uses.
 fn explain_refutation(p: &Puzzle, marks: &[Mark], difficulty: Difficulty) -> Option<(Vec<Step>, Vec<usize>)> {
-	let mut engine = Engine::new(p, marks, Level::Connectivity);
+	refutation(Engine::explaining(p, marks, Level::Connectivity), difficulty)
+}
+
+fn refutation(mut engine: Engine, difficulty: Difficulty) -> Option<(Vec<Step>, Vec<usize>)> {
 	let mut trials = Trials::default();
 	if engine.contradiction().is_none() && difficulty >= Difficulty::Trial {
 		trials.run(&mut engine, |_, _| false);
@@ -647,6 +654,8 @@ impl<'a, 'p> Chain<'a, 'p> {
 		self.cost > self.limit
 	}
 
+
+
 	fn is_outer(&self, id: ReasonId) -> bool {
 		self.cut.is_some_and(|cut| id < cut)
 	}
@@ -722,6 +731,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 			marks,
 			inner: Vec::new(),
 			premise_steps,
+			in_sight: false,
 		});
 	}
 
@@ -767,7 +777,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 					self.fact(o);
 				}
 				self.only_seen.insert((c, k));
-				self.cost += 1;
+				self.cost += ONLY_WEIGHT;
 				let premise_steps = self.premise_steps(&outs);
 				self.step_of.insert(f, self.steps.len());
 				self.steps.push(Step {
@@ -781,6 +791,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 					marks: Vec::new(),
 					inner: Vec::new(),
 					premise_steps,
+					in_sight: false,
 				});
 			}
 		}
@@ -834,7 +845,8 @@ impl<'a, 'p> Chain<'a, 'p> {
 			}
 		}
 		// A trial costs its refutation too.
-		self.cost += r.rule.weight() + inner_cost;
+		let in_sight = r.premises.iter().all(|&f| self.engine.in_sight(f));
+		self.cost += step_weight(r.rule, in_sight) + inner_cost;
 		let premise_steps = self.premise_steps(&r.premises);
 		let index = self.steps.len();
 		self.step_of_reason.insert(id, index);
@@ -862,6 +874,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 			marks,
 			inner,
 			premise_steps,
+			in_sight,
 		});
 	}
 }

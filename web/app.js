@@ -604,18 +604,22 @@ function stepOverlay(o, cells, edges, rings) {
 		rings += `<circle class="ring" cx="${x}" cy="${y}" r="${CS * 0.34}"/>`;
 		rings += `<circle cx="${x}" cy="${y}" r="${CS * 0.26}" style="fill:none;stroke:${galaxyColor(s.galaxy)};stroke-width:4"/>`;
 	}
-	// The galaxies of the facts this step follows from, in their colors.
+	// The galaxies of the facts this step follows from, in their colors
+	// (not of the exclusions seen at a glance).
+	const { main } = splitPremises(list, s);
 	const ringed = new Set([s.galaxy]);
-	for (const j of s.premise_steps) {
+	for (const j of main) {
 		const k = list[j] && list[j].galaxy;
 		if (k === null || k === undefined || ringed.has(k)) continue;
 		ringed.add(k);
 		const [x, y] = centerXY(k);
 		rings += `<circle cx="${x}" cy="${y}" r="${CS * 0.27}" style="fill:none;stroke:${galaxyColor(k)};stroke-width:4"/>`;
 	}
-	// Number the facts this step follows from at their cells (one number per cell).
+	// Number the facts this step follows from at their cells (one number per
+	// cell); exclusions seen at a glance are only shaded.
+	for (const j of s.premise_steps) if (list[j] && isGlance(list[j])) for (const c of list[j].cells) cells += cellRect(c, css("--premise"));
 	const numbered = new Set();
-	s.premise_steps.forEach((j, i) => {
+	main.forEach((j, i) => {
 		const p = list[j];
 		if (!p || !p.cells.length) return;
 		for (const c of p.cells) cells += cellRect(c, css("--premise"));
@@ -1046,6 +1050,19 @@ function levelName(d) {
 	return t("level_name_" + d);
 }
 
+/** Whether a step is an exclusion seen at a glance: the cell's mirror is
+ * another center's cell or a cell of another color. */
+function isGlance(s) {
+	return s.kind === "rule" && s.rule === "symmetry" && s.in_sight;
+}
+
+/** The premises of a step worth numbering, and those seen at a glance. */
+function splitPremises(list, step) {
+	const main = step.premise_steps.filter((j) => !isGlance(list[j]));
+	const glance = step.premise_steps.filter((j) => isGlance(list[j]));
+	return { main, glance };
+}
+
 /** Navigation over an explanation: a stack of (list of steps, index). */
 function explanation(steps) {
 	return steps.length ? [{ list: steps, idx: steps.length - 1 }] : [];
@@ -1100,15 +1117,24 @@ function stepsNav(o) {
 			`<button data-act="next" class="primary"${top.idx + 1 < list.length ? "" : " disabled"}>${esc(t("story_next"))} ▶</button></p>`;
 	}
 	if (step.premise_steps.length) {
+		// Exclusions seen at a glance go in one line, unnumbered.
+		const { main, glance } = splitPremises(list, step);
 		html += `<p class="muted">${esc(t("follows_from"))}</p><ol class="premises">`;
-		const shown = o.showAll ? step.premise_steps.length : 5;
-		step.premise_steps.slice(0, shown).forEach((j, i) => {
+		const shown = o.showAll ? main.length : 5;
+		main.slice(0, shown).forEach((j, i) => {
 			const p = list[j];
 			html += `<li>${badge(i)} ${galaxySwatch(p.galaxy)}${esc(stepText(p))} <button data-act="why" data-step="${j}">${esc(t("why"))}</button></li>`;
 		});
+		if (glance.length && !o.showGlance) {
+			html += `<li class="glance">${esc(t("glance", { n: glance.length }))} <button data-act="glance">${esc(t("glance_show"))}</button></li>`;
+		} else {
+			for (const j of glance) {
+				html += `<li class="glance">${galaxySwatch(list[j].galaxy)}${esc(stepText(list[j]))} <button data-act="why" data-step="${j}">${esc(t("why"))}</button></li>`;
+			}
+		}
 		html += "</ol>";
-		if (step.premise_steps.length > shown) {
-			html += `<p><button data-act="all">${esc(t("show_all", { n: step.premise_steps.length - shown }))}</button></p>`;
+		if (main.length > shown) {
+			html += `<p><button data-act="all">${esc(t("show_all", { n: main.length - shown }))}</button></p>`;
 		}
 	}
 	const isTrial = (p) => p.kind === "rule" && p.rule === "trial" && p.inner.length;
@@ -1130,8 +1156,12 @@ $("panel").addEventListener("click", (ev) => {
 	if (act === "all" && o) {
 		o.showAll = true;
 		refreshPanel();
+	} else if (act === "glance" && o) {
+		o.showGlance = true;
+		refreshPanel();
 	} else if (["why", "inner", "story", "back", "prev", "next"].includes(act) && o && o.nav) {
 		o.showAll = false;
+		o.showGlance = false;
 		const top = o.nav[o.nav.length - 1];
 		if (act === "why") o.nav.push({ list: top.list, idx: +ev.target.closest("[data-step]").dataset.step });
 		else if (act === "inner") {

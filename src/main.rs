@@ -366,6 +366,16 @@ struct TrialHints {
 	hints: usize,
 	/// Hints without a deduction (only the solution says so).
 	unexplained: usize,
+	/// Kinds of steps: in hints without trials, outside trials, inside trials.
+	kinds: [std::collections::BTreeMap<String, usize>; 3],
+	only_premises: Vec<usize>,
+	/// Per hint with trials: steps that are not in plain sight (see
+	/// [`step_kind`]), and connectivity steps.
+	substantive: Vec<usize>,
+	connectivity: Vec<usize>,
+	/// Per hint without trials: steps, and steps not in plain sight.
+	plain_steps: Vec<usize>,
+	plain_substantive: Vec<usize>,
 	time_ms: f64,
 	max_ms: f64,
 }
@@ -422,6 +432,26 @@ fn cmd_hints(file: &str, limit: usize) -> Result<bool, String> {
 			let HintOutcome::Hint(h) = outcome else { break };
 			stats.hints += 1;
 			stats.unexplained += usize::from(h.difficulty == Difficulty::Search);
+			let has_trial = h.steps.iter().any(|s| s.kind == StepKind::Rule(Rule::Trial));
+			let all: Vec<&galaxies::assist::Step> = h.steps.iter().chain(h.steps.iter().flat_map(|s| s.inner.iter())).collect();
+			let trivial = ["symmetry-center", "symmetry-mark", "assumption", "contradiction", "only-geom"];
+			let substantive = all.iter().filter(|s| !trivial.contains(&step_kind(&p, s).as_str())).count();
+			let connectivity = all.iter().filter(|s| matches!(s.kind, StepKind::Rule(Rule::Unreachable | Rule::Articulation))).count();
+			if h.difficulty == Difficulty::Trial {
+				stats.substantive.push(substantive);
+				stats.connectivity.push(connectivity);
+			} else if h.difficulty != Difficulty::Search {
+				stats.plain_steps.push(all.len());
+				stats.plain_substantive.push(substantive);
+			}
+			for st in &h.steps {
+				*stats.kinds[if has_trial { 1 } else { 0 }].entry(step_kind(&p, st)).or_default() += 1;
+				if st.kind == StepKind::Only { stats.only_premises.push(st.premise_steps.len()); }
+				for inner in &st.inner {
+					*stats.kinds[2].entry(step_kind(&p, inner)).or_default() += 1;
+					if inner.kind == StepKind::Only { stats.only_premises.push(inner.premise_steps.len()); }
+				}
+			}
 			if h.difficulty == Difficulty::Trial {
 				let trials: Vec<_> = h.steps.iter().filter(|s| s.kind == StepKind::Rule(Rule::Trial)).collect();
 				stats.trials.push(trials.len());
@@ -436,6 +466,46 @@ fn cmd_hints(file: &str, limit: usize) -> Result<bool, String> {
 	}
 	for (label, s) in &by {
 		println!("{label:20} {}", s.summary());
+		for (name, m) in ["no trial", "outer", "inner"].iter().zip(&s.kinds) {
+			let total: usize = m.values().sum();
+			let mut v: Vec<_> = m.iter().collect();
+			v.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
+			println!("    {name:8} {total:6} steps: {}", v.iter().map(|(k, n)| format!("{k} {:.0}%", 100.0 * **n as f64 / total as f64)).collect::<Vec<_>>().join(", "));
+		}
+		let d = |v: &[usize]| {
+			let mut v = v.to_vec();
+			v.sort_unstable();
+			if v.is_empty() { return "-".to_string(); }
+			format!("median {}, p90 {}, max {}, mean {:.1}", v[v.len() / 2], v[v.len() * 9 / 10], v[v.len() - 1], v.iter().sum::<usize>() as f64 / v.len() as f64)
+		};
+		println!("    with trials: substantive steps {}; connectivity steps {}", d(&s.substantive), d(&s.connectivity));
+		println!("    without trials: steps {}; substantive {}", d(&s.plain_steps), d(&s.plain_substantive));
+		let mut o = s.only_premises.clone();
+		o.sort_unstable();
+		if !o.is_empty() {
+			println!("    only: premises median {}, p90 {}, max {}", o[o.len() / 2], o[o.len() * 9 / 10], o[o.len() - 1]);
+		}
 	}
 	Ok(true)
+}
+
+/// A name for a step's kind of observation: its rule, telling apart the
+/// symmetry steps whose mirror is another center's cell or a painted cell,
+/// and geometric steps.
+fn step_kind(p: &Puzzle, s: &galaxies::assist::Step) -> String {
+	use galaxies::{assist::StepKind, engine::Rule};
+	match s.kind {
+		StepKind::Only => if s.premise_steps.is_empty() { "only-geom".into() } else { "only".into() },
+		StepKind::Contradiction => "contradiction".into(),
+		StepKind::Rule(r) => {
+			let geom = s.premise_cells.is_empty();
+			match r {
+				Rule::Symmetry if geom => "symmetry-mark".into(),
+				Rule::Symmetry if s.galaxy.is_some_and(|k| (0..p.num_galaxies()).any(|j| j != k && p.center_cells(j).contains(&s.premise_cells[0]))) => "symmetry-center".into(),
+				Rule::Separate if geom => "separate-geom".into(),
+				Rule::NoWall if geom => "nowall-geom".into(),
+				_ => format!("{r:?}").to_lowercase(),
+			}
+		}
+	}
 }

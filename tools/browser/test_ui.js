@@ -284,6 +284,29 @@ async function run(browser, name, contextOptions, scale) {
 	check(st.idx === st.n - 1 && st.kind === "contradiction", `${name}: the last step is the contradiction`);
 	await page.screenshot({ path: `${out}/${name}-trial-story.png` });
 
+	// Exclusions seen at a glance (the mirror is another center's cell) go in
+	// one line, shown on request.
+	const glance = await page.evaluate(() => {
+		S.overlay = null;
+		setPuzzle(api({ cmd: "load", input: "egzccdhzedjzafzifjjfzkzolpdxf 10 10" }));
+		for (let i = 0; i < 300; i++) {
+			const h = api(withMarks({ cmd: "hint" }));
+			if (h.status !== "hint") return 0;
+			const top = h.steps[h.steps.length - 1];
+			const n = top ? top.premise_steps.filter((j) => isGlance(h.steps[j])).length : 0;
+			if (n >= 3) return n;
+			const tg = h.target;
+			if (tg.type === "wall") applyChanges([{ e: tg.edge, to: 1 }], false);
+			else applyChanges(paintChanges(tg.cell, tg.galaxy), false);
+		}
+		return 0;
+	});
+	check(glance >= 3, `${name}: a hint rests on obvious exclusions (${glance})`);
+	for (let l = 0; l < 3; l++) await page.click("#btn-hint");
+	check((await page.locator("#panel li.glance").count()) === 1, `${name}: they show as one line`);
+	await page.click("#panel [data-act='glance']");
+	check((await page.locator("#panel li.glance").count()) === glance, `${name}: and each on request`);
+
 	check(errors.length === 0, `${name}: no page errors ${errors.join(" | ")}`);
 	await context.close();
 }

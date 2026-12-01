@@ -6,8 +6,19 @@
 //! A galaxy whose mirror of the cell is off the grid is never a candidate
 //! (geometry, not a fact worth explaining). Every other removal ("the cell is
 //! not in galaxy k") and every known edge is a fact with a [`Reason`].
+//!
+//! An engine made for explaining ([`Engine::explaining`]) applies deductions
+//! cheapest first (Knuth's generalization of Dijkstra's algorithm): a
+//! deduction costs its rule's weight (see [`step_weight`]) plus what its
+//! premises cost, so each fact keeps its cheapest derivation, the simplest to
+//! explain. Otherwise deductions apply as they come, which is faster.
+//! Connectivity rules run only when nothing else follows. The facts derived
+//! do not depend on the order.
 
-use std::collections::VecDeque;
+use std::{
+	cmp::Reverse,
+	collections::{BinaryHeap, VecDeque},
+};
 
 use crate::puzzle::Puzzle;
 
@@ -95,21 +106,37 @@ pub enum Rule {
 	Trial,
 }
 
+/// The weight of a cell having a single galaxy left (see [`Rule::weight`]).
+pub const ONLY_WEIGHT: u32 = 10;
+
+/// What a deduction costs a person to follow: its rule's weight, halved when
+/// all it uses is in sight (see [`Engine::in_sight`]); a mirror of a cell in
+/// sight is a glance.
+pub fn step_weight(rule: Rule, in_sight: bool) -> u32 {
+	match rule {
+		Rule::Trial => rule.weight(),
+		Rule::Symmetry | Rule::MirrorIn if in_sight => 2,
+		_ if in_sight => rule.weight().div_ceil(2),
+		_ => rule.weight(),
+	}
+}
+
 impl Rule {
-	/// Rough difficulty of the rule for a human, used to rank explanations.
+	/// Rough difficulty of the rule for a human, used to rank explanations:
+	/// a closed area is seen at a glance; a mirror of a known cell, a wall or
+	/// cross with what it separates or joins, and the vertex rule take a
+	/// look; ruling a galaxy out by its mirror, or a wall by disjoint
+	/// galaxies, takes a thought; reachability and articulation take more,
+	/// and a trial most (besides its refutation).
 	pub fn weight(self) -> u32 {
 		match self {
 			Rule::Center | Rule::Mark | Rule::Assumption => 0,
-			Rule::Symmetry
-			| Rule::MirrorIn
-			| Rule::Wall
-			| Rule::NoWall
-			| Rule::Region
-			| Rule::Separate
-			| Rule::Join
-			| Rule::Vertex => 1,
-			Rule::Unreachable | Rule::Articulation => 3,
-			Rule::Trial => 10,
+			Rule::Region => 3,
+			Rule::MirrorIn | Rule::Wall | Rule::NoWall | Rule::Join | Rule::Vertex => 5,
+			Rule::Symmetry | Rule::Separate => 10,
+			Rule::Unreachable => 20,
+			Rule::Articulation => 30,
+			Rule::Trial => 50,
 		}
 	}
 }
@@ -125,6 +152,8 @@ pub struct Reason {
 	pub cells: Vec<Cell>,
 	pub edge: Option<usize>,
 	pub premises: Vec<Fact>,
+	/// The weight of the deduction with what its premises cost.
+	pub cost: u32,
 }
 
 impl Reason {
@@ -168,12 +197,24 @@ pub struct Checkpoint {
 	reasons: usize,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Item {
 	/// A galaxy removed from a cell.
 	Out(Cell, Galaxy),
 	/// An edge got known.
-	Edge(usize),
+	Edge(usize, MarkKind),
+}
+
+impl PartialOrd for MarkKind {
+	fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+		Some(self.cmp(other))
+	}
+}
+
+impl Ord for MarkKind {
+	fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+		(*self as u8).cmp(&(*other as u8))
+	}
 }
 
 /// The propagation engine.
@@ -193,7 +234,14 @@ pub struct Engine<'p> {
 	edge_why: Vec<ReasonId>,
 	reasons: Vec<Reason>,
 	trail: Vec<Item>,
+	/// Whether deductions apply cheapest first (else as they come).
+	costs: bool,
+	/// Without costs: the trail items whose consequences are still to draw.
 	qhead: usize,
+	/// With costs: deductions waiting to be applied, cheapest first: (cost,
+	/// order of arrival, change, reason).
+	pending: BinaryHeap<Reverse<(u32, u64, Item, ReasonId)>>,
+	arrivals: u64,
 	dirty: Vec<bool>,
 	dirty_queue: VecDeque<Galaxy>,
 	level: Level,
@@ -240,6 +288,16 @@ impl Scratch {
 impl<'p> Engine<'p> {
 	/// Creates the engine with the given marks and propagates.
 	pub fn new(p: &'p Puzzle, marks: &[Mark], level: Level) -> Self {
+		Self::build(p, marks, level, false)
+	}
+
+	/// [`Engine::new`] for explaining: each fact keeps its cheapest
+	/// derivation.
+	pub fn explaining(p: &'p Puzzle, marks: &[Mark], level: Level) -> Self {
+		Self::build(p, marks, level, true)
+	}
+
+	fn build(p: &'p Puzzle, marks: &[Mark], level: Level, costs: bool) -> Self {
 		let (n, galaxies) = (p.num_cells(), p.num_galaxies());
 		let (w, h) = (p.width, p.height);
 		let words = galaxies.div_ceil(64).max(1);
@@ -291,7 +349,10 @@ impl<'p> Engine<'p> {
 			edge_why: vec![NONE; p.num_edges()],
 			reasons: Vec::new(),
 			trail: Vec::new(),
+			costs,
 			qhead: 0,
+			pending: BinaryHeap::new(),
+			arrivals: 0,
 			dirty: vec![false; galaxies],
 			dirty_queue: VecDeque::new(),
 			level,
@@ -540,7 +601,7 @@ impl<'p> Engine<'p> {
 					self.count[cell] += 1;
 					self.why[cell * self.galaxies + k] = NONE;
 				}
-				Item::Edge(e) => {
+				Item::Edge(e, _) => {
 					self.edge[e] = None;
 					self.edge_why[e] = NONE;
 				}
@@ -548,6 +609,7 @@ impl<'p> Engine<'p> {
 		}
 		self.reasons.truncate(cp.reasons);
 		self.qhead = self.trail.len();
+		self.pending.clear();
 		self.contradiction = None;
 		for k in self.dirty_queue.drain(..) {
 			self.dirty[k] = false;
@@ -603,19 +665,46 @@ impl<'p> Engine<'p> {
 		ok && self.propagate()
 	}
 
-	/// Applies the rules until nothing changes. Returns false on a
-	/// contradiction.
+	/// Applies the rules until nothing changes, cheapest deduction first.
+	/// Returns false on a contradiction.
 	pub fn propagate(&mut self) -> bool {
+		let ok = self.run();
+		if !ok {
+			self.pending.clear();
+		}
+		ok
+	}
+
+	fn run(&mut self) -> bool {
 		loop {
-			while self.qhead < self.trail.len() {
+			// Without costs, changes are applied at once and their
+			// consequences drawn in turn; with costs, the cheapest pending
+			// change is applied and its consequences drawn.
+			loop {
 				if self.contradiction.is_some() {
 					return false;
 				}
-				let item = self.trail[self.qhead];
-				self.qhead += 1;
+				let item = if self.costs {
+					let Some(Reverse((_, _, item, id))) = self.pending.pop() else { break };
+					let new = match item {
+						Item::Out(cell, k) => self.apply_out(cell, k, id),
+						Item::Edge(e, kind) => self.apply_edge(e, kind, id),
+					};
+					match new {
+						Ok(true) => item,
+						Ok(false) => continue,
+						Err(()) => return false,
+					}
+				} else {
+					if self.qhead == self.trail.len() {
+						break;
+					}
+					self.qhead += 1;
+					self.trail[self.qhead - 1]
+				};
 				let result = match item {
 					Item::Out(cell, k) => self.on_removed(cell, k),
-					Item::Edge(e) => self.on_edge(e),
+					Item::Edge(e, _) => self.on_edge(e),
 				};
 				if result.is_err() {
 					return false;
@@ -637,13 +726,25 @@ impl<'p> Engine<'p> {
 		}
 	}
 
+	/// What a deduction by `rule` from `premises` costs (nothing without
+	/// costs).
+	fn deduction_cost(&self, rule: Rule, premises: &[Fact]) -> u32 {
+		if !self.costs {
+			return 0;
+		}
+		let in_sight = premises.iter().all(|&f| self.in_sight(f));
+		premises.iter().fold(step_weight(rule, in_sight), |sum, &f| sum.saturating_add(self.fact_cost(f)))
+	}
+
 	fn add_reason(&mut self, rule: Rule, galaxy: Galaxy, positive: bool, cells: Vec<Cell>, premises: Vec<Fact>) -> ReasonId {
-		self.reasons.push(Reason { rule, galaxy: Some(galaxy), positive, cells, edge: None, premises });
+		let cost = self.deduction_cost(rule, &premises);
+		self.reasons.push(Reason { rule, galaxy: Some(galaxy), positive, cells, edge: None, premises, cost });
 		(self.reasons.len() - 1) as ReasonId
 	}
 
 	fn add_edge_reason(&mut self, rule: Rule, e: usize, kind: MarkKind, premises: Vec<Fact>) -> ReasonId {
 		let (a, b) = self.p.edge_cells(e);
+		let cost = self.deduction_cost(rule, &premises);
 		self.reasons.push(Reason {
 			rule,
 			galaxy: None,
@@ -651,8 +752,72 @@ impl<'p> Engine<'p> {
 			cells: vec![a, b],
 			edge: Some(e),
 			premises,
+			cost,
 		});
 		(self.reasons.len() - 1) as ReasonId
+	}
+
+	/// What a known fact costs: its cheapest derivation.
+	pub fn fact_cost(&self, f: Fact) -> u32 {
+		match f {
+			Fact::Out(cell, k) => self.why_out(cell, k).map_or(0, |id| self.reasons[id as usize].cost),
+			Fact::In(cell, k) => {
+				// One deduction putting the cell in k, or each other galaxy
+				// ruled out (a deduction ruling out several counts once).
+				let (mut first, mut last, mut single, mut sum) = (NONE, NONE, true, ONLY_WEIGHT);
+				for j in self.raw_candidates(cell).filter(|&j| j != k) {
+					let Some(id) = self.why_out(cell, j) else { continue };
+					if first == NONE {
+						first = id;
+					}
+					single &= id == first;
+					if id != last {
+						sum = sum.saturating_add(self.reasons[id as usize].cost);
+						last = id;
+					}
+				}
+				if first == NONE {
+					return 0;
+				}
+				let r = &self.reasons[first as usize];
+				if single && r.positive && r.galaxy == Some(k) { r.cost } else { sum }
+			}
+			Fact::Wall(e) | Fact::NoWall(e) => {
+				if self.edge_why[e] == NONE {
+					0
+				} else {
+					self.reasons[self.edge_why[e] as usize].cost
+				}
+			}
+			Fact::Mark(_) => 0,
+		}
+	}
+
+	/// Whether the player sees a fact on the board: a center's cells, the
+	/// player's marks, a closed area.
+	pub fn in_sight(&self, f: Fact) -> bool {
+		let seen = |id: Option<ReasonId>| id.is_some_and(|id| matches!(self.reasons[id as usize].rule, Rule::Center | Rule::Mark | Rule::Region));
+		match f {
+			Fact::Mark(_) => true,
+			Fact::Out(cell, k) => seen(self.why_out(cell, k)),
+			Fact::In(cell, k) => {
+				let mut any = false;
+				for j in self.raw_candidates(cell).filter(|&j| j != k) {
+					if !seen(self.why_out(cell, j)) {
+						return false;
+					}
+					any = true;
+				}
+				any
+			}
+			Fact::Wall(e) | Fact::NoWall(e) => seen((self.edge_why[e] != NONE).then_some(self.edge_why[e])),
+		}
+	}
+
+	/// Queues a deduction to apply in order of cost.
+	fn queue(&mut self, item: Item, id: ReasonId) {
+		self.arrivals += 1;
+		self.pending.push(Reverse((self.reasons[id as usize].cost, self.arrivals, item, id)));
 	}
 
 	fn mark_dirty(&mut self, k: Galaxy) {
@@ -662,10 +827,23 @@ impl<'p> Engine<'p> {
 		}
 	}
 
-	/// Removes `k` from the candidates of `cell`.
+	/// Deduces that `cell` is not in `k` (with costs, applied in order of
+	/// cost).
 	fn remove(&mut self, cell: Cell, k: Galaxy, id: ReasonId) -> Result<(), ()> {
+		if !self.costs {
+			return self.apply_out(cell, k, id).map(|_| ());
+		}
+		if self.allowed(cell, k) {
+			self.queue(Item::Out(cell, k), id);
+		}
+		Ok(())
+	}
+
+	/// Removes `k` from the candidates of `cell`. Returns whether it was a
+	/// candidate.
+	fn apply_out(&mut self, cell: Cell, k: Galaxy, id: ReasonId) -> Result<bool, ()> {
 		if !self.allowed(cell, k) {
-			return Ok(());
+			return Ok(false);
 		}
 		self.dom[cell * self.words + k / 64] &= !(1 << (k % 64));
 		self.count[cell] -= 1;
@@ -681,7 +859,7 @@ impl<'p> Engine<'p> {
 			});
 			return Err(());
 		}
-		Ok(())
+		Ok(true)
 	}
 
 	/// Removes every candidate of `cell` but `k`.
@@ -699,10 +877,21 @@ impl<'p> Engine<'p> {
 		Ok(())
 	}
 
-	/// Sets the state of edge `e`.
+	/// Deduces the state of edge `e` (with costs, applied in order of cost).
 	fn set_edge(&mut self, e: usize, kind: MarkKind, id: ReasonId) -> Result<(), ()> {
 		match self.edge[e] {
-			Some(k) if k == kind => Ok(()),
+			None if self.costs => {
+				self.queue(Item::Edge(e, kind), id);
+				Ok(())
+			}
+			_ => self.apply_edge(e, kind, id).map(|_| ()),
+		}
+	}
+
+	/// Sets the state of edge `e`. Returns whether it was unknown.
+	fn apply_edge(&mut self, e: usize, kind: MarkKind, id: ReasonId) -> Result<bool, ()> {
+		match self.edge[e] {
+			Some(k) if k == kind => Ok(false),
 			Some(k) => {
 				self.contradiction = Some(Conflict {
 					cells: Vec::new(),
@@ -715,8 +904,8 @@ impl<'p> Engine<'p> {
 			None => {
 				self.edge[e] = Some(kind);
 				self.edge_why[e] = id;
-				self.trail.push(Item::Edge(e));
-				Ok(())
+				self.trail.push(Item::Edge(e, kind));
+				Ok(true)
 			}
 		}
 	}
@@ -731,7 +920,7 @@ impl<'p> Engine<'p> {
 		self.raw_candidates(a)
 			.filter(|&k| self.raw(b, k))
 			.map(|k| match (self.why_out(a, k), self.why_out(b, k)) {
-				(Some(x), Some(y)) if y < x => Fact::Out(b, k),
+				(Some(x), Some(y)) if self.reasons[y as usize].cost < self.reasons[x as usize].cost => Fact::Out(b, k),
 				(Some(_), _) => Fact::Out(a, k),
 				_ => Fact::Out(b, k),
 			})
