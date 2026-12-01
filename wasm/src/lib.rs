@@ -86,7 +86,7 @@ fn handle(req: &Value) -> Result<Value, String> {
 				return Err("size must be from 2 to 30".into());
 			}
 			let mut options = generate::Options { holes: req["holes"].as_bool().unwrap_or(false), ..generate::Options::default() };
-			// The newer partition, with fewer single-cell galaxies.
+			// The older partition (more single-cell galaxies), for comparison.
 			if let Some(merge) = req["merge"].as_bool() {
 				options.merge = merge;
 			}

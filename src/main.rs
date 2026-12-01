@@ -16,7 +16,7 @@ const USAGE: &str = "usage:
                                             generated puzzles as corpus lines (label w h task hash)
   galaxies stats WIDTH HEIGHT LEVEL N [old|new] [SINGLES%] [holes]
                                             galaxy sizes, grades and times of N generated puzzles
-                                            (the old or the new generator, without holes by default)
+                                            (the new generator or the old one; without holes by default)
   galaxies sizes FILE...                    galaxy sizes of the corpus puzzles, by label
   galaxies hints FILE [LIMIT]               solve each corpus puzzle (up to LIMIT) by taking hints;
                                             sizes of the explanations of hints with trials";

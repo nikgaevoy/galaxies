@@ -240,9 +240,9 @@ async function run(browser, name, contextOptions) {
 	check(holes === 0, `${name}: generated puzzles have no galaxies with holes (${holes})`);
 	check((await page.locator("#gen-holes").isChecked()) === false, `${name}: holes are off by default`);
 
-	// The new generator (experimental, off by default): fewer single-cell
-	// galaxies, the puzzle still unique.
-	check((await page.locator("#gen-merge").isChecked()) === false, `${name}: the new generator is off by default`);
+	// The generator merges single cells into galaxies; the older one, kept
+	// for comparison, is not offered on the page.
+	check((await page.locator("#gen-merge").count()) === 0, `${name}: no choice of generator on the page`);
 	const singles = await page.evaluate(() => {
 		const count = (merge) => {
 			let n = 0;
@@ -257,7 +257,11 @@ async function run(browser, name, contextOptions) {
 		};
 		return { old: count(false), new: count(true) };
 	});
-	check(singles.new >= 0 && singles.new * 2 < singles.old, `${name}: the new generator leaves fewer single cells (${JSON.stringify(singles)})`);
+	const plain = await page.evaluate(() => {
+		const r = api({ cmd: "generate", width: 10, height: 10, difficulty: "trial", seed: 1 });
+		return api({ cmd: "generate", width: 10, height: 10, difficulty: "trial", merge: true, seed: 1 }).code === r.code;
+	});
+	check(singles.new >= 0 && singles.new * 2 < singles.old && plain, `${name}: the generator leaves fewer single cells than the old one (${JSON.stringify(singles)})`);
 
 	// Mirror all: from an empty board the borders and centers already give
 	// walls, all of them right, in one move; again adds nothing.

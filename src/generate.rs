@@ -2,14 +2,14 @@
 //!
 //! A random partition of the grid into symmetric galaxies gives the centers.
 //! While the puzzle has another solution, the galaxies where the two
-//! solutions differ are dissolved and regrown; as a last resort a galaxy is
-//! split into single cells. Attempts are repeated to hit the requested
-//! difficulty.
+//! solutions differ are dissolved and regrown. Attempts are repeated to hit
+//! the requested difficulty.
 //!
-//! The newer partition ([`Options::merge`]) merges the single-cell galaxies
-//! growth leaves behind (in pockets no galaxy can grow into) into their
-//! neighbors wherever the union is symmetric again, and makes the remaining
-//! puzzles unique without splitting galaxies into single cells.
+//! Growth leaves single cells in pockets no galaxy can grow into; these are
+//! merged into their neighbors wherever the union is symmetric again, or
+//! regrown with them, and galaxies are never split into single cells
+//! ([`Options::merge`], the default). The older partition (without merging,
+//! splitting into single cells as a last resort) is kept for comparison.
 
 use std::collections::HashSet;
 
@@ -91,9 +91,9 @@ pub struct Options {
 	pub effort: usize,
 	/// Whether a galaxy may surround other galaxies (have holes).
 	pub holes: bool,
-	/// The newer partition: single-cell galaxies left over by growth are
-	/// merged into their neighbors, galaxies are never split into single
-	/// cells (see the module docs).
+	/// The newer partition (the default): single-cell galaxies left over by
+	/// growth are merged into their neighbors, galaxies are never split into
+	/// single cells (see the module docs). Off: the older partition.
 	pub merge: bool,
 	/// With `merge`: percent of galaxies meant to be single cells (these
 	/// are not merged).
@@ -102,7 +102,7 @@ pub struct Options {
 
 impl Default for Options {
 	fn default() -> Self {
-		Options { effort: 1, holes: true, merge: false, singles: 5 }
+		Options { effort: 1, holes: true, merge: true, singles: 5 }
 	}
 }
 
@@ -745,19 +745,21 @@ mod tests {
 		assert!(has_hole(3, 3, &ring, 0));
 		assert!(!has_hole(3, 3, &ring, 1));
 		let mut holes = 0;
-		for seed in 1..12 {
-			for (w, d) in [(10, Difficulty::Trial), (12, Difficulty::Search)] {
-				let p = generate_with(w, w, d, seed, Options { holes: false, ..Options::default() });
-				let s = search::solve(&p, &[], 2);
-				assert_eq!(s.solutions.len(), 1);
-				let owner = &s.solutions[0].owner;
-				assert!((0..p.num_galaxies()).all(|k| !has_hole(w, w, owner, k)), "seed {seed}");
-				let q = generate(w, w, d, seed);
-				let owner = &search::solve(&q, &[], 1).solutions[0].owner;
-				holes += usize::from((0..q.num_galaxies()).any(|k| has_hole(w, w, owner, k)));
+		for merge in [true, false] {
+			for seed in 1..12 {
+				for (w, d) in [(10, Difficulty::Trial), (12, Difficulty::Search)] {
+					let p = generate_with(w, w, d, seed, Options { holes: false, merge, ..Options::default() });
+					let s = search::solve(&p, &[], 2);
+					assert_eq!(s.solutions.len(), 1);
+					let owner = &s.solutions[0].owner;
+					assert!((0..p.num_galaxies()).all(|k| !has_hole(w, w, owner, k)), "seed {seed}");
+					let q = generate_with(w, w, d, seed, Options { merge, ..Options::default() });
+					let owner = &search::solve(&q, &[], 1).solutions[0].owner;
+					holes += usize::from((0..q.num_galaxies()).any(|k| has_hole(w, w, owner, k)));
+				}
 			}
 		}
-		println!("puzzles with holes when allowed: {holes} of 22");
+		println!("puzzles with holes when allowed: {holes} of 44");
 	}
 
 	/// Galaxy cell lists of a partition.
@@ -815,10 +817,10 @@ mod tests {
 				(12, 10, Difficulty::Trial),
 				(12, 12, Difficulty::Search),
 			] {
-				let old = generate_with(w, h, d, seed, Options { holes: false, ..Options::default() });
+				let old = generate_with(w, h, d, seed, Options { holes: false, merge: false, ..Options::default() });
 				let owner = &search::solve(&old, &[], 1).solutions[0].owner;
 				singles_old += singles(&old, owner);
-				let p = generate_with(w, h, d, seed, Options { holes: false, merge: true, ..Options::default() });
+				let p = generate_with(w, h, d, seed, Options { holes: false, ..Options::default() });
 				let found = search::solve(&p, &[], 2);
 				assert_eq!(found.solutions.len(), 1, "seed {seed} {w}x{h}");
 				let owner = &found.solutions[0].owner;
@@ -832,15 +834,17 @@ mod tests {
 
 	#[test]
 	fn generated_puzzles_are_unique() {
-		for seed in 1..10 {
-			for (w, h, d) in [
-				(5, 5, Difficulty::Local),
-				(7, 7, Difficulty::Connectivity),
-				(10, 8, Difficulty::Trial),
-				(8, 8, Difficulty::Search),
-			] {
-				let p = generate(w, h, d, seed);
-				assert_eq!(search::solve(&p, &[], 2).solutions.len(), 1, "seed {seed} {w}x{h}");
+		for merge in [true, false] {
+			for seed in 1..10 {
+				for (w, h, d) in [
+					(5, 5, Difficulty::Local),
+					(7, 7, Difficulty::Connectivity),
+					(10, 8, Difficulty::Trial),
+					(8, 8, Difficulty::Search),
+				] {
+					let p = generate_with(w, h, d, seed, Options { merge, ..Options::default() });
+					assert_eq!(search::solve(&p, &[], 2).solutions.len(), 1, "seed {seed} {w}x{h} merge {merge}");
+				}
 			}
 		}
 	}
