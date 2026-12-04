@@ -275,7 +275,11 @@ async function run(browser, name, contextOptions, scale) {
 			};
 		});
 	let st = await story();
-	check(st.story && st.idx === 0 && st.rule === "assumption", `${name}: the trial starts with the assumption (${st.idx + 1} of ${st.n})`);
+	const first = await page.evaluate(() => {
+		const top = S.overlay.nav[S.overlay.nav.length - 1];
+		return top.beats[0].steps.some((j) => top.list[j].rule === "assumption");
+	});
+	check(st.story && st.idx === 0 && first, `${name}: the trial starts with the assumption (${st.idx + 1} of ${st.n})`);
 	check(st.n <= st.steps && st.goal > 0, `${name}: told in beats (${st.n} for ${st.steps} steps), the contradiction's cell outlined from the start`);
 	check(/(Шаг|Step) 1 (из|of) \d+/.test(st.text), `${name}: the step counter shows`);
 	await page.click("#panel [data-act='next']");

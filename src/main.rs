@@ -19,7 +19,9 @@ const USAGE: &str = "usage:
                                             (the new generator or the old one; without holes by default)
   galaxies sizes FILE...                    galaxy sizes of the corpus puzzles, by label
   galaxies hints FILE [LIMIT]               solve each corpus puzzle (up to LIMIT) by taking hints;
-                                            sizes of the explanations of hints with trials";
+                                            sizes of the explanations of hints with trials
+  galaxies long FILE N                      the N hints with the longest trials met that way, told
+                                            step by step, and the commonest runs of rules in trials";
 
 fn main() -> ExitCode {
 	let args: Vec<String> = std::env::args().skip(1).collect();
@@ -36,6 +38,7 @@ fn main() -> ExitCode {
 		["stats", w, h, level, n, ref rest @ ..] => cmd_stats(w, h, level, n, rest),
 		["sizes", ref files @ ..] if !files.is_empty() => cmd_sizes(files),
 		["hints", file] => cmd_hints(file, usize::MAX),
+		["long", file, n] => n.parse().map_err(|e| format!("bad number: {e}")).and_then(|n| cmd_long(file, n)),
 		["hints", file, limit] => cmd_hints(file, limit.parse().map_err(|e| format!("bad limit: {e}")).unwrap_or(usize::MAX)),
 		_ => Err(USAGE.to_string()),
 	};
@@ -516,7 +519,8 @@ fn step_kind(p: &Puzzle, s: &galaxies::assist::Step) -> String {
 
 /// How many beats the page tells a trial's chain in (as `beatsOf` in the
 /// page): an exclusion used once goes with the step using it, a cell's
-/// galaxy found goes with the mirror or path it gives.
+/// galaxy found goes with the mirror or path it gives, the assumption with
+/// its mirror, and the same deduction from the same facts is one beat.
 fn beats(list: &[galaxies::assist::Step]) -> usize {
 	use galaxies::{assist::StepKind, engine::Rule};
 	let mut users = vec![Vec::new(); list.len()];
@@ -534,6 +538,9 @@ fn beats(list: &[galaxies::assist::Step]) -> usize {
 		.iter()
 		.enumerate()
 		.map(|(j, s)| {
+			if rule(s) == Some(Rule::Assumption) {
+				return users[j].iter().copied().find(|&i| rule(&list[i]) == Some(Rule::MirrorIn) && list[i].premise_steps.len() == 1);
+			}
 			if own(s) || users[j].len() != 1 {
 				return None;
 			}
@@ -544,5 +551,101 @@ fn beats(list: &[galaxies::assist::Step]) -> usize {
 			(exclusion || leads).then_some(users[j][0])
 		})
 		.collect();
-	(0..list.len()).filter(|&j| into[j].is_none()).count()
+	let mut keys = std::collections::HashSet::new();
+	for (j, s) in list.iter().enumerate() {
+		if into[j].is_none() {
+			let key = if own(s) { format!("#{j}") } else { format!("{:?}/{:?}/{}/{:?}", s.kind, s.galaxy, s.positive, s.premise_steps) };
+			keys.insert(key);
+		}
+	}
+	keys.len()
+}
+
+/// A step in a line: its rule, galaxy (by its center, 1-based), cells and
+/// edges (1-based), and the steps it follows from.
+fn step_line(p: &Puzzle, s: &galaxies::assist::Step) -> String {
+	use galaxies::assist::StepKind;
+	let rc = |c: usize| format!("{},{}", c / p.width + 1, c % p.width + 1);
+	let kind = match s.kind {
+		StepKind::Rule(r) => format!("{r:?}"),
+		StepKind::Only => "Only".into(),
+		StepKind::Contradiction => "CONTRADICTION".into(),
+	};
+	let galaxy = s.galaxy.map(|k| {
+		let (r, c) = p.centers[k];
+		format!(" [{}{}]", if r % 2 == 0 { format!("{}", r / 2 + 1) } else { format!("{}.5", r / 2 + 1) }, if c % 2 == 0 { format!(",{}", c / 2 + 1) } else { format!(",{}.5", c / 2 + 1) })
+	});
+	let what = if !s.edges.is_empty() {
+		s.edges.iter().map(|&e| { let (a, b) = p.edge_cells(e); format!("{}|{}", rc(a), rc(b)) }).collect::<Vec<_>>().join(" ") + if s.positive { " open" } else { " wall" }
+	} else {
+		format!("{} {}", if s.positive { "in" } else { "out" }, s.cells.iter().map(|&c| rc(c)).collect::<Vec<_>>().join(" "))
+	};
+	format!("{kind}{} {what} <- {:?}{}", galaxy.unwrap_or_default(), s.premise_steps, if s.in_sight { " (in sight)" } else { "" })
+}
+
+fn cmd_long(file: &str, n: usize) -> Result<bool, String> {
+	use galaxies::{
+		assist::{self, HintOutcome, StepKind, Target},
+		engine::{Mark, MarkKind, Rule},
+	};
+	let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+	// (beats, label, hint index, puzzle, hint)
+	let mut found: Vec<(usize, String, usize, Puzzle, galaxies::assist::Hint)> = Vec::new();
+	let mut runs: std::collections::HashMap<String, usize> = Default::default();
+	for line in text.lines() {
+		let f: Vec<&str> = line.split_whitespace().collect();
+		if f.len() < 4 {
+			continue;
+		}
+		let p = parse_puzzle(f[3], f[1], f[2])?;
+		let Some(solution) = search::solve(&p, &[], 1).solutions.into_iter().next() else { continue };
+		let mut marks: Vec<Mark> = Vec::new();
+		let mut index = 0;
+		while let HintOutcome::Hint(h) = assist::hint(&p, &solution, &marks) {
+			index += 1;
+			let target = match h.target {
+				Target::Wall(edge) => Mark::Edge { edge, kind: MarkKind::Wall },
+				Target::Paint(cell, galaxy) => Mark::Paint { cell, galaxy },
+			};
+			let trials: Vec<&galaxies::assist::Step> = h.steps.iter().filter(|s| s.kind == StepKind::Rule(Rule::Trial)).collect();
+			if !trials.is_empty() {
+				for t in &trials {
+					let kinds: Vec<String> = t.inner.iter().map(|s| match s.kind {
+						StepKind::Rule(r) => format!("{r:?}"),
+						StepKind::Only => "Only".into(),
+						StepKind::Contradiction => "Contra".into(),
+					}).collect();
+					for len in [2, 3] {
+						for w in kinds.windows(len) {
+							*runs.entry(w.join(" > ")).or_default() += 1;
+						}
+					}
+				}
+				let b = trials.iter().map(|t| beats(&t.inner)).sum();
+				found.push((b, format!("{} {}", f[0], f[3]), index, p.clone(), h.clone()));
+			}
+			marks.push(target);
+		}
+	}
+	found.sort_by_key(|x| std::cmp::Reverse(x.0));
+	for (b, label, index, p, h) in found.iter().take(n) {
+		let target = match h.target {
+			Target::Wall(e) => { let (a, c) = p.edge_cells(e); format!("wall {},{}|{},{}", a / p.width + 1, a % p.width + 1, c / p.width + 1, c % p.width + 1) }
+			Target::Paint(c, k) => format!("paint {},{} in galaxy {k}", c / p.width + 1, c % p.width + 1),
+		};
+		println!("=== {label}, hint {index}: {target}; {b} beats");
+		for (i, s) in h.steps.iter().enumerate() {
+			println!("  {i:>2}. {}", step_line(p, s));
+			for (j, t) in s.inner.iter().enumerate() {
+				println!("        {j:>2}. {}", step_line(p, t));
+			}
+		}
+	}
+	let mut runs: Vec<_> = runs.into_iter().collect();
+	runs.sort_by_key(|(k, v)| (std::cmp::Reverse(*v), k.clone()));
+	println!("=== commonest runs of rules in trials:");
+	for (k, v) in runs.iter().take(30) {
+		println!("{v:>5}  {k}");
+	}
+	Ok(true)
 }

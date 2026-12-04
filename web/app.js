@@ -570,24 +570,34 @@ function current(o) {
 	const top = o.nav[o.nav.length - 1];
 	if (!top.story) {
 		const step = top.list[top.idx];
-		return { list: top.list, step, folded: [], premises: step.premise_steps };
+		return { list: top.list, step, folded: [], also: [], premises: step.premise_steps };
 	}
 	const beat = top.beats[top.idx];
 	const inBeat = new Set(beat.steps);
 	const premises = [...new Set(beat.steps.flatMap((j) => top.list[j].premise_steps))].filter((j) => !inBeat.has(j)).sort((a, b) => a - b);
-	return { list: top.list, step: top.list[beat.main], folded: beat.steps.filter((j) => j !== beat.main), premises };
+	const folded = beat.steps.filter((j) => j !== beat.main && !beat.also.includes(j));
+	return { list: top.list, step: top.list[beat.main], folded, also: beat.also, premises };
 }
 
 /** A trial's chain in beats, the way a person would tell it: an exclusion
- * used once goes with the step that uses it, and a cell's galaxy found
- * (a single galaxy left, a path through it) goes with the mirror or the path
- * it gives; the assumption, reachability and the contradiction are beats of
- * their own. Each beat: its main step and all its steps, in order. */
+ * used once goes with the step that uses it, a cell's galaxy found (a single
+ * galaxy left, a path through it) goes with the mirror or the path it gives,
+ * the assumption goes with its mirror, and the same deduction from the same
+ * facts for several cells (the mirrors of a corridor) is one beat; the
+ * assumption otherwise, reachability and the contradiction are beats of their
+ * own. Each beat: its main step, the steps told alongside it as equals
+ * (`also`), and all its steps, in order. */
 function beatsOf(list) {
 	const users = list.map(() => []);
 	list.forEach((s, i) => s.premise_steps.forEach((j) => users[j].push(i)));
 	const own = (s) => s.kind === "contradiction" || (s.kind === "rule" && ["assumption", "unreachable", "trial"].includes(s.rule));
+	const isRule = (s, rule) => s.kind === "rule" && s.rule === rule;
 	const into = list.map((s, j) => {
+		if (isRule(s, "assumption")) {
+			// Its mirror, if that follows from it alone.
+			const m = users[j].find((i) => isRule(list[i], "mirror_in") && list[i].premise_steps.length === 1);
+			return m === undefined ? -1 : m;
+		}
 		if (own(s) || users[j].length !== 1) return -1;
 		const u = list[users[j][0]];
 		const exclusion = s.kind === "rule" && (s.edges.length > 0 || !s.positive);
@@ -597,13 +607,31 @@ function beatsOf(list) {
 		return exclusion || leads ? users[j][0] : -1;
 	});
 	const root = (j) => (into[j] < 0 ? j : root(into[j]));
-	const beats = new Map();
+	const groups = new Map();
 	list.forEach((_, j) => {
 		const r = root(j);
-		if (!beats.has(r)) beats.set(r, []);
-		beats.get(r).push(j);
+		if (!groups.has(r)) groups.set(r, []);
+		groups.get(r).push(j);
 	});
-	return [...beats].sort((a, b) => a[0] - b[0]).map(([main, steps]) => ({ main, steps }));
+	// The same deduction from the same facts: one beat, at the first of them
+	// (their premises are all known there).
+	const beats = [];
+	const same = new Map();
+	for (const [r, steps] of [...groups].sort((a, b) => a[0] - b[0])) {
+		const s = list[r];
+		const key = own(s) ? `#${r}` : `${s.kind}/${s.rule}/${s.galaxy}/${s.positive}/${s.premise_steps.join(",")}`;
+		const b = same.get(key);
+		if (b) {
+			b.also.push(r);
+			b.steps.push(...steps);
+		} else {
+			const beat = { main: r, also: [], steps: [...steps] };
+			same.set(key, beat);
+			beats.push(beat);
+		}
+	}
+	for (const b of beats) b.steps.sort((x, y) => x - y);
+	return beats.sort((a, b) => a.main - b.main);
 }
 
 /** Opens a trial's chain as a story, beat by beat. */
@@ -616,7 +644,7 @@ function badge(i) {
 }
 
 function stepOverlay(o, cells, edges, rings) {
-	const { list, step: s, folded, premises } = current(o);
+	const { list, step: s, folded, also, premises } = current(o);
 	const top = o.nav[o.nav.length - 1];
 	if (top.story) {
 		// What the trial has imagined so far: cells put in a galaxy, outlined
@@ -638,7 +666,7 @@ function stepOverlay(o, cells, edges, rings) {
 			for (const c of end.cells) cells += cellOutline(c, css("--tail"));
 		}
 		// The steps told along with the main one: conclusions of this beat too.
-		for (const j of folded) {
+		for (const j of [...folded, ...also]) {
 			const f = list[j];
 			if (f.edges.length) for (const e of f.edges) edges += edgeMark(e, css("--accent"), false, 7);
 			else for (const c of f.cells) cells += cellRect(c, css("--concl"));
@@ -1105,9 +1133,9 @@ function levelName(d) {
 }
 
 /** Whether a step is an exclusion seen at a glance: the cell's mirror is
- * another center's cell or a cell of another color. */
+ * another center's cell or a cell of another color, or walls cut it off. */
 function isGlance(s) {
-	return s.kind === "rule" && s.rule === "symmetry" && s.in_sight;
+	return s.kind === "rule" && (s.rule === "symmetry" || s.rule === "unreachable") && s.in_sight;
 }
 
 /** Premises (step indices) worth numbering, and those seen at a glance. */
@@ -1133,6 +1161,7 @@ function stepText(s) {
 			if (s.rule === "trial" && s.edges.length) return t(s.positive ? "r_trial_nowall" : "r_trial_wall");
 			if (s.rule === "trial") return t(s.positive ? "r_trial_in" : "r_trial");
 			if (s.rule === "assumption" && s.edges.length) return t(s.positive ? "r_assumption_nowall" : "r_assumption_wall");
+			if (s.rule === "articulation" && s.cells.length > 1) return t("r_articulation_many");
 			if (s.rule === "nowall" && !s.premise_cells.length) return t("r_nowall_geom");
 			if (s.rule === "symmetry" && isOtherCenterCell(s.premise_cells[0], s.galaxy)) return t("r_symmetry_center");
 			if (s.rule === "separate" && !s.premise_cells.length) return t("r_separate_geom");

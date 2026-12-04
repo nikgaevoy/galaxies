@@ -1017,6 +1017,9 @@ mod tests {
 		let inner: Vec<usize> = h.steps.iter().filter(|s| s.kind == StepKind::Rule(Rule::Trial)).map(|s| s.inner.len()).collect();
 		println!("target {:?}, {} steps, trials with {inner:?} steps", h.target, h.steps.len());
 		assert!(!inner.is_empty() && inner.iter().all(|&n| n <= 12), "{inner:?}");
+		// A corridor: the cells on the way to a known cell, in one step.
+		let corridor = h.steps.iter().flat_map(|s| s.inner.iter()).any(|s| s.kind == StepKind::Rule(Rule::Articulation) && s.cells.len() > 1);
+		assert!(corridor, "no corridor of several cells");
 	}
 
 	#[test]

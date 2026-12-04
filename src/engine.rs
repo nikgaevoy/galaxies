@@ -1173,6 +1173,10 @@ impl<'p> Engine<'p> {
 				}
 			}
 		}
+		// The cells every path from the center to the same known cell goes
+		// through make one corridor: one deduction for all of them, from the
+		// known cell and the cells ruled out around them.
+		let mut corridors: Vec<(Cell, Vec<Cell>, Vec<Fact>)> = Vec::new();
 		for (q, child) in forced {
 			if self.count[q] == 1 {
 				continue;
@@ -1184,10 +1188,32 @@ impl<'p> Engine<'p> {
 			let disc = &s.disc;
 			let seen = &s.seen;
 			let inside = |c: Cell| seen[c] == stamp && disc[c] >= lo && disc[c] < hi;
+			let boundary = self.boundary_premises(k, &subtree, inside, q);
+			match corridors.iter_mut().find(|(w, _, _)| *w == witness) {
+				Some((_, cells, premises)) => {
+					cells.push(q);
+					premises.extend(boundary);
+				}
+				None => corridors.push((witness, vec![q], boundary)),
+			}
+		}
+		for (witness, cells, boundary) in corridors {
+			let cells: Vec<Cell> = cells.into_iter().filter(|&q| self.count[q] > 1).collect();
+			if cells.is_empty() {
+				continue;
+			}
+			let mut boundary: Vec<Fact> = boundary.into_iter().filter(|f| !matches!(*f, Fact::Out(c, _) if cells.contains(&c))).collect();
+			boundary.sort_unstable_by_key(|f| match f {
+				Fact::Out(c, _) => *c,
+				_ => 0,
+			});
+			boundary.dedup();
 			let mut premises = vec![Fact::In(witness, k)];
-			premises.extend(self.boundary_premises(k, &subtree, inside, q));
-			let id = self.add_reason(Rule::Articulation, k, true, vec![q], premises);
-			self.force_in(q, k, id)?;
+			premises.extend(boundary);
+			let id = self.add_reason(Rule::Articulation, k, true, cells.clone(), premises);
+			for q in cells {
+				self.force_in(q, k, id)?;
+			}
 		}
 		Ok(())
 	}
