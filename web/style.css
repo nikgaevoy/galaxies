@@ -462,6 +462,12 @@ dialog .wh {
 	margin: 4px 0;
 }
 
+#panel ul.beat {
+	margin: 4px 0;
+	padding-left: 18px;
+	color: var(--muted);
+}
+
 #panel ol.premises li.glance {
 	list-style: none;
 	color: var(--muted);

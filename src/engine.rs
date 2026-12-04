@@ -641,23 +641,36 @@ impl<'p> Engine<'p> {
 	}
 
 	/// Records that assuming `assumption` failed, so its opposite holds, with
-	/// the facts the contradiction followed from as premises.
-	pub fn add_trial(&mut self, assumption: Fact, premises: Vec<Fact>) -> bool {
+	/// the facts the contradiction followed from as premises; `refutation` is
+	/// what following the contradiction costs, on top of the deduction.
+	pub fn add_trial(&mut self, assumption: Fact, premises: Vec<Fact>, refutation: u32) -> bool {
+		let costs = self.costs;
+		let with_cost = |e: &mut Self, id: ReasonId| {
+			if costs {
+				let r = &mut e.reasons[id as usize];
+				r.cost = r.cost.saturating_add(refutation);
+			}
+			id
+		};
 		let ok = match assumption {
 			Fact::In(cell, k) => {
 				let id = self.add_reason(Rule::Trial, k, false, vec![cell], premises);
+				let id = with_cost(self, id);
 				self.remove(cell, k, id).is_ok()
 			}
 			Fact::Out(cell, k) => {
 				let id = self.add_reason(Rule::Trial, k, true, vec![cell], premises);
+				let id = with_cost(self, id);
 				self.force_in(cell, k, id).is_ok()
 			}
 			Fact::Wall(e) => {
 				let id = self.add_edge_reason(Rule::Trial, e, MarkKind::NoWall, premises);
+				let id = with_cost(self, id);
 				self.set_edge(e, MarkKind::NoWall, id).is_ok()
 			}
 			Fact::NoWall(e) => {
 				let id = self.add_edge_reason(Rule::Trial, e, MarkKind::Wall, premises);
+				let id = with_cost(self, id);
 				self.set_edge(e, MarkKind::Wall, id).is_ok()
 			}
 			Fact::Mark(_) => true,
@@ -762,25 +775,22 @@ impl<'p> Engine<'p> {
 		match f {
 			Fact::Out(cell, k) => self.why_out(cell, k).map_or(0, |id| self.reasons[id as usize].cost),
 			Fact::In(cell, k) => {
-				// One deduction putting the cell in k, or each other galaxy
-				// ruled out (a deduction ruling out several counts once).
-				let (mut first, mut last, mut single, mut sum) = (NONE, NONE, true, ONLY_WEIGHT);
+				// The cheapest deduction putting the cell in k, or each other
+				// galaxy ruled out (a deduction ruling out several counts once).
+				let (mut any, mut last, mut sum, mut direct) = (false, NONE, ONLY_WEIGHT, u32::MAX);
 				for j in self.raw_candidates(cell).filter(|&j| j != k) {
 					let Some(id) = self.why_out(cell, j) else { continue };
-					if first == NONE {
-						first = id;
+					any = true;
+					let r = &self.reasons[id as usize];
+					if r.positive && r.galaxy == Some(k) {
+						direct = direct.min(r.cost);
 					}
-					single &= id == first;
 					if id != last {
-						sum = sum.saturating_add(self.reasons[id as usize].cost);
+						sum = sum.saturating_add(r.cost);
 						last = id;
 					}
 				}
-				if first == NONE {
-					return 0;
-				}
-				let r = &self.reasons[first as usize];
-				if single && r.positive && r.galaxy == Some(k) { r.cost } else { sum }
+				if !any { 0 } else { direct.min(sum) }
 			}
 			Fact::Wall(e) | Fact::NoWall(e) => {
 				if self.edge_why[e] == NONE {

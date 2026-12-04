@@ -563,9 +563,52 @@ function renderOverlay() {
 	$("g-rings").innerHTML = rings;
 }
 
+/** The step shown: in a story, the main step of the current beat; with the
+ * steps told along with it (`folded`) and the earlier steps it uses
+ * (`premises`). */
 function current(o) {
 	const top = o.nav[o.nav.length - 1];
-	return { list: top.list, step: top.list[top.idx] };
+	if (!top.story) {
+		const step = top.list[top.idx];
+		return { list: top.list, step, folded: [], premises: step.premise_steps };
+	}
+	const beat = top.beats[top.idx];
+	const inBeat = new Set(beat.steps);
+	const premises = [...new Set(beat.steps.flatMap((j) => top.list[j].premise_steps))].filter((j) => !inBeat.has(j)).sort((a, b) => a - b);
+	return { list: top.list, step: top.list[beat.main], folded: beat.steps.filter((j) => j !== beat.main), premises };
+}
+
+/** A trial's chain in beats, the way a person would tell it: an exclusion
+ * used once goes with the step that uses it, and a cell's galaxy found
+ * (a single galaxy left, a path through it) goes with the mirror or the path
+ * it gives; the assumption, reachability and the contradiction are beats of
+ * their own. Each beat: its main step and all its steps, in order. */
+function beatsOf(list) {
+	const users = list.map(() => []);
+	list.forEach((s, i) => s.premise_steps.forEach((j) => users[j].push(i)));
+	const own = (s) => s.kind === "contradiction" || (s.kind === "rule" && ["assumption", "unreachable", "trial"].includes(s.rule));
+	const into = list.map((s, j) => {
+		if (own(s) || users[j].length !== 1) return -1;
+		const u = list[users[j][0]];
+		const exclusion = s.kind === "rule" && (s.edges.length > 0 || !s.positive);
+		// A cell's galaxy found, then what it gives: its mirror or a path.
+		const found = s.kind === "only" || (s.kind === "rule" && s.rule === "articulation");
+		const leads = found && u.kind === "rule" && (u.rule === "mirror_in" || (s.kind === "only" && u.rule === "articulation"));
+		return exclusion || leads ? users[j][0] : -1;
+	});
+	const root = (j) => (into[j] < 0 ? j : root(into[j]));
+	const beats = new Map();
+	list.forEach((_, j) => {
+		const r = root(j);
+		if (!beats.has(r)) beats.set(r, []);
+		beats.get(r).push(j);
+	});
+	return [...beats].sort((a, b) => a[0] - b[0]).map(([main, steps]) => ({ main, steps }));
+}
+
+/** Opens a trial's chain as a story, beat by beat. */
+function story(list) {
+	return { list, idx: 0, story: true, beats: beatsOf(list) };
 }
 
 function badge(i) {
@@ -573,12 +616,12 @@ function badge(i) {
 }
 
 function stepOverlay(o, cells, edges, rings) {
-	const { list, step: s } = current(o);
+	const { list, step: s, folded, premises } = current(o);
 	const top = o.nav[o.nav.length - 1];
 	if (top.story) {
 		// What the trial has imagined so far: cells put in a galaxy, outlined
 		// with dashes in its color, and walls, dashed.
-		for (const p of list.slice(0, top.idx)) {
+		for (const p of top.beats.slice(0, top.idx).flatMap((b) => b.steps).map((j) => list[j])) {
 			if (p.edges.length) {
 				if (!p.positive && p.kind !== "contradiction") for (const e of p.edges) edges += edgeMark(e, css("--wall"), true, 4);
 			} else if (p.positive && p.galaxy !== null && p.galaxy !== undefined) {
@@ -588,6 +631,17 @@ function stepOverlay(o, cells, edges, rings) {
 					cells += `<rect x="${PAD + cc * CS + 3}" y="${PAD + r * CS + 3}" width="${CS - 6}" height="${CS - 6}" style="fill:${color};fill-opacity:.35;stroke:${color};stroke-width:3;stroke-dasharray:5 4"/>`;
 				}
 			}
+		}
+		// Where the contradiction will be, outlined in red until it comes.
+		const end = list[list.length - 1];
+		if (top.idx < top.beats.length - 1 && end.kind === "contradiction") {
+			for (const c of end.cells) cells += cellOutline(c, css("--tail"));
+		}
+		// The steps told along with the main one: conclusions of this beat too.
+		for (const j of folded) {
+			const f = list[j];
+			if (f.edges.length) for (const e of f.edges) edges += edgeMark(e, css("--accent"), false, 7);
+			else for (const c of f.cells) cells += cellRect(c, css("--concl"));
 		}
 	}
 	const conflict = s.kind === "contradiction";
@@ -606,7 +660,7 @@ function stepOverlay(o, cells, edges, rings) {
 	}
 	// The galaxies of the facts this step follows from, in their colors
 	// (not of the exclusions seen at a glance).
-	const { main } = splitPremises(list, s);
+	const { main } = splitPremises(list, premises);
 	const ringed = new Set([s.galaxy]);
 	for (const j of main) {
 		const k = list[j] && list[j].galaxy;
@@ -617,7 +671,7 @@ function stepOverlay(o, cells, edges, rings) {
 	}
 	// Number the facts this step follows from at their cells (one number per
 	// cell); exclusions seen at a glance are only shaded.
-	for (const j of s.premise_steps) if (list[j] && isGlance(list[j])) for (const c of list[j].cells) cells += cellRect(c, css("--premise"));
+	for (const j of premises) if (list[j] && isGlance(list[j])) for (const c of list[j].cells) cells += cellRect(c, css("--premise"));
 	const numbered = new Set();
 	main.forEach((j, i) => {
 		const p = list[j];
@@ -1056,10 +1110,10 @@ function isGlance(s) {
 	return s.kind === "rule" && s.rule === "symmetry" && s.in_sight;
 }
 
-/** The premises of a step worth numbering, and those seen at a glance. */
-function splitPremises(list, step) {
-	const main = step.premise_steps.filter((j) => !isGlance(list[j]));
-	const glance = step.premise_steps.filter((j) => isGlance(list[j]));
+/** Premises (step indices) worth numbering, and those seen at a glance. */
+function splitPremises(list, premises) {
+	const main = premises.filter((j) => !isGlance(list[j]));
+	const glance = premises.filter((j) => isGlance(list[j]));
 	return { main, glance };
 }
 
@@ -1104,21 +1158,26 @@ function galaxySwatch(k) {
 }
 
 function stepsNav(o) {
-	const { list, step } = current(o);
+	const { list, step, folded, premises } = current(o);
 	const top = o.nav[o.nav.length - 1];
 	let html = "";
 	if (top.story) {
-		// A trial, told from the assumption to the contradiction.
-		html += `<p class="muted">${esc(t("story_step", { i: top.idx + 1, n: list.length }))}</p>`;
+		// A trial, told beat by beat from the assumption to the contradiction.
+		html += `<p class="muted">${esc(t("story_step", { i: top.idx + 1, n: top.beats.length }))}</p>`;
+		if (top.idx === 0 && list[list.length - 1].kind === "contradiction") html += `<p class="muted">${esc(t("story_goal"))}</p>`;
+		// The steps that lead to the main one in this beat.
+		if (folded.length) {
+			html += `<ul class="beat">${folded.map((j) => `<li>${galaxySwatch(list[j].galaxy)}${esc(stepText(list[j]))}</li>`).join("")}</ul>`;
+		}
 	}
-	html += `<p>${galaxySwatch(step.galaxy)}${esc(stepText(step))}</p>`;
+	html += `<p>${top.story && folded.length ? "⇒ " : ""}${galaxySwatch(step.galaxy)}${esc(stepText(step))}</p>`;
 	if (top.story) {
 		html += `<p><button data-act="prev" title="${esc(t("story_prev"))}"${top.idx ? "" : " disabled"}>◀</button> ` +
-			`<button data-act="next" class="primary"${top.idx + 1 < list.length ? "" : " disabled"}>${esc(t("story_next"))} ▶</button></p>`;
+			`<button data-act="next" class="primary"${top.idx + 1 < top.beats.length ? "" : " disabled"}>${esc(t("story_next"))} ▶</button></p>`;
 	}
-	if (step.premise_steps.length) {
+	if (premises.length) {
 		// Exclusions seen at a glance go in one line, unnumbered.
-		const { main, glance } = splitPremises(list, step);
+		const { main, glance } = splitPremises(list, premises);
 		html += `<p class="muted">${esc(t("follows_from"))}</p><ol class="premises">`;
 		const shown = o.showAll ? main.length : 5;
 		main.slice(0, shown).forEach((j, i) => {
@@ -1165,12 +1224,12 @@ $("panel").addEventListener("click", (ev) => {
 		const top = o.nav[o.nav.length - 1];
 		if (act === "why") o.nav.push({ list: top.list, idx: +ev.target.closest("[data-step]").dataset.step });
 		else if (act === "inner") {
-			// From the assumption on, step by step.
-			o.nav.push({ list: top.list[top.idx].inner, idx: 0, story: true });
+			// From the assumption on, beat by beat.
+			o.nav.push(story(current(o).step.inner));
 		} else if (act === "story") {
-			o.nav.push({ list: top.list[+ev.target.closest("[data-step]").dataset.step].inner, idx: 0, story: true });
+			o.nav.push(story(top.list[+ev.target.closest("[data-step]").dataset.step].inner));
 		} else if (act === "prev") top.idx = Math.max(0, top.idx - 1);
-		else if (act === "next") top.idx = Math.min(top.list.length - 1, top.idx + 1);
+		else if (act === "next") top.idx = Math.min(top.beats.length - 1, top.idx + 1);
 		else o.nav.pop();
 		renderOverlay();
 		refreshPanel();

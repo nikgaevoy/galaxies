@@ -261,18 +261,22 @@ async function run(browser, name, contextOptions, scale) {
 	const story = () =>
 		page.evaluate(() => {
 			const top = S.overlay.nav[S.overlay.nav.length - 1];
+			const { step } = current(S.overlay);
 			return {
 				story: !!top.story,
 				idx: top.idx,
-				n: top.list.length,
-				kind: top.list[top.idx].kind,
-				rule: top.list[top.idx].rule,
+				n: top.beats.length,
+				steps: top.list.length,
+				kind: step.kind,
+				rule: step.rule,
 				text: document.querySelector("#panel").innerText,
 				imagined: document.querySelectorAll("#g-over-cells rect[style*='dasharray'], #g-over-edges line[style*='dasharray']").length,
+				goal: document.querySelectorAll(`#g-over-cells rect[style*='${css("--tail")}']`).length,
 			};
 		});
 	let st = await story();
 	check(st.story && st.idx === 0 && st.rule === "assumption", `${name}: the trial starts with the assumption (${st.idx + 1} of ${st.n})`);
+	check(st.n <= st.steps && st.goal > 0, `${name}: told in beats (${st.n} for ${st.steps} steps), the contradiction's cell outlined from the start`);
 	check(/(Шаг|Step) 1 (из|of) \d+/.test(st.text), `${name}: the step counter shows`);
 	await page.click("#panel [data-act='next']");
 	st = await story();

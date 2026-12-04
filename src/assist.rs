@@ -377,6 +377,15 @@ fn refutation(mut engine: Engine, difficulty: Difficulty) -> Option<(Vec<Step>, 
 	Some((chain.steps, used))
 }
 
+/// How many times as much a step under an assumption costs as one about the
+/// board: the assumption has to be kept in mind all along.
+const HYPOTHETICAL: u32 = 2;
+
+/// What a trial adds to an explanation besides its premises.
+fn trial_cost(refutation: u32) -> u32 {
+	Rule::Trial.weight() + HYPOTHETICAL * refutation
+}
+
 /// A refuted assumption: the chain from it to a contradiction, the marks
 /// and outer facts (premises) the chain uses, and its cost.
 struct Refutation {
@@ -437,7 +446,7 @@ impl Trials {
 	fn apply(&mut self, engine: &mut Engine, r: &Refutation) -> bool {
 		let id = engine.num_reasons() as ReasonId;
 		self.inner.push((id, r.steps.clone(), r.marks.clone(), r.cost));
-		engine.add_trial(r.assumption, r.premises.clone())
+		engine.add_trial(r.assumption, r.premises.clone(), HYPOTHETICAL * r.cost)
 	}
 
 	/// For a hint: of the assumptions the engine can refute (a cell with few
@@ -457,6 +466,8 @@ impl Trials {
 		const ROUNDS: usize = 3;
 		// Trials tried by their whole explanation, per round.
 		const TRY: usize = 60;
+		// Refutations at most this costly are tried as lemmas, all at once.
+		const LEMMAS: [u32; 3] = [60, 100, 150];
 		// Galaxies left in a cell worth assuming about.
 		const FEW: usize = 4;
 		for _ in 0..ROUNDS {
@@ -492,7 +503,7 @@ impl Trials {
 					for &f in &r.premises {
 						chain.fact(f);
 					}
-					(Rule::Trial.weight() + r.cost + chain.cost, r)
+					(trial_cost(r.cost) + chain.cost, r)
 				})
 				.collect();
 			if refuted.is_empty() {
@@ -507,6 +518,7 @@ impl Trials {
 			let consider = |trials: &mut Trials, engine: &mut Engine, choice: &mut Option<((bool, u32), Vec<usize>)>, group: Vec<usize>| {
 				let bound = choice.as_ref().map(|(b, _)| *b);
 				let cp = engine.checkpoint();
+				let before = trials.inner.len();
 				let applied = group.iter().all(|&i| trials.apply(engine, &refuted[i].1));
 				if applied
 					&& let Some(rank) = best(engine, trials, bound)
@@ -514,7 +526,7 @@ impl Trials {
 				{
 					*choice = Some((rank, group.clone()));
 				}
-				trials.inner.truncate(trials.inner.len() - group.len());
+				trials.inner.truncate(before);
 				engine.undo(cp);
 			};
 			for (i, (least, _)) in refuted.iter().enumerate().take(TRY) {
@@ -534,8 +546,8 @@ impl Trials {
 			// The least such a group adds: each trial with its refutation, and
 			// the costliest explanation of the premises of one.
 			let least = |g: &[usize]| {
-				let trials: u32 = g.iter().map(|&i| Rule::Trial.weight() + refuted[i].1.cost).sum();
-				trials + g.iter().map(|&i| refuted[i].0 - Rule::Trial.weight() - refuted[i].1.cost).max().unwrap_or(0)
+				let trials: u32 = g.iter().map(|&i| trial_cost(refuted[i].1.cost)).sum();
+				trials + g.iter().map(|&i| refuted[i].0 - trial_cost(refuted[i].1.cost)).max().unwrap_or(0)
 			};
 			let mut groups: Vec<(u32, Vec<usize>)> = by_cell
 				.into_values()
@@ -548,6 +560,15 @@ impl Trials {
 					break;
 				}
 				consider(self, engine, &mut choice, group);
+			}
+			// Short refutations as lemmas, all at once: a target may follow
+			// from a few short trials more simply than from one long one (only
+			// the trials it uses are in its explanation).
+			for limit in LEMMAS {
+				let group: Vec<usize> = (0..refuted.len()).filter(|&i| refuted[i].1.cost <= limit).collect();
+				if group.len() >= 2 {
+					consider(self, engine, &mut choice, group);
+				}
 			}
 			// Without a target, the cheapest trial, to look again.
 			let group = choice.map_or_else(|| vec![0], |(_, g)| g);
@@ -599,7 +620,7 @@ impl Trials {
 					let id = engine.num_reasons() as ReasonId;
 					self.inner.push((id, steps, marks, cost));
 					progress = true;
-					if !engine.add_trial(assumption, premises) || done(engine, self) {
+					if !engine.add_trial(assumption, premises, HYPOTHETICAL * cost) || done(engine, self) {
 						return done(engine, self);
 					}
 				}
@@ -754,16 +775,24 @@ impl<'a, 'p> Chain<'a, 'p> {
 			}
 			Fact::In(c, k) => {
 				let ids = self.engine.fact_reasons(f);
-				if let [id] = ids[..] {
-					let r = self.engine.reason(id);
-					if r.positive && r.galaxy == Some(k) && r.cells.contains(&c) {
-						if self.is_outer(id) {
-							self.add_outer(f);
-						} else {
-							self.reason(id);
-						}
-						return;
+				// A deduction putting the cell in k (an assumption, a mirror, a
+				// path...), the cheapest if several; else each other galaxy is
+				// ruled out.
+				let direct = ids
+					.iter()
+					.copied()
+					.filter(|&id| {
+						let r = self.engine.reason(id);
+						r.positive && r.galaxy == Some(k) && r.cells.contains(&c)
+					})
+					.min_by_key(|&id| self.engine.reason(id).cost);
+				if let Some(id) = direct {
+					if self.is_outer(id) {
+						self.add_outer(f);
+					} else {
+						self.reason(id);
 					}
+					return;
 				}
 				if self.only_seen.contains(&(c, k)) {
 					return;
@@ -844,9 +873,10 @@ impl<'a, 'p> Chain<'a, 'p> {
 				self.marks.insert(i);
 			}
 		}
-		// A trial costs its refutation too.
+		// A trial costs its refutation too, a step made under an assumption
+		// more than one about the board.
 		let in_sight = r.premises.iter().all(|&f| self.engine.in_sight(f));
-		self.cost += step_weight(r.rule, in_sight) + inner_cost;
+		self.cost += step_weight(r.rule, in_sight) + HYPOTHETICAL * inner_cost;
 		let premise_steps = self.premise_steps(&r.premises);
 		let index = self.steps.len();
 		self.step_of_reason.insert(id, index);
@@ -951,6 +981,42 @@ mod tests {
 			});
 		}
 		assert!(trial_hints > 0);
+	}
+
+	/// A position from a player's screenshot (a generated 10x10 hard puzzle,
+	/// with their walls and paint) where the simplest single trial took 20
+	/// steps.
+	fn screenshot_position() -> (Puzzle, Solution, Vec<Mark>) {
+		let centers = vec![
+			(0, 3), (0, 13), (2, 17), (3, 8), (4, 10), (4, 17), (6, 3), (6, 12), (7, 0), (9, 16),
+			(10, 8), (10, 10), (10, 18), (12, 4), (14, 7), (14, 16), (15, 0), (16, 7), (17, 17), (18, 8),
+		];
+		let p = Puzzle::new(10, 10, centers).unwrap();
+		let s = search::solve(&p, &[], 1).solutions.remove(0);
+		// Walls above and left of cells (row, column).
+		let above = [(1, 1), (1, 2), (1, 4), (1, 5), (1, 6), (1, 7), (1, 8), (1, 9), (2, 8), (2, 9), (3, 4), (3, 8), (3, 9), (4, 4), (7, 3), (7, 4), (7, 8), (8, 3), (8, 4), (8, 8), (8, 9), (9, 3), (9, 4)];
+		let left = [(0, 4), (1, 4), (2, 5), (5, 4), (5, 5), (2, 6), (5, 6), (4, 7), (1, 8), (2, 8), (4, 8), (8, 8), (9, 8), (5, 9), (3, 1), (4, 1), (7, 1), (8, 1), (3, 3), (6, 3), (6, 2)];
+		let mut marks: Vec<Mark> = Vec::new();
+		for (r, c) in above {
+			marks.push(Mark::Edge { edge: p.edge_between(p.cell(r - 1, c), p.cell(r, c)).unwrap(), kind: MarkKind::Wall });
+		}
+		for (r, c) in left {
+			marks.push(Mark::Edge { edge: p.edge_between(p.cell(r, c - 1), p.cell(r, c)).unwrap(), kind: MarkKind::Wall });
+		}
+		for (r, c, k) in [(4, 4, 10), (5, 4, 10), (6, 4, 10), (2, 6, 7), (3, 6, 7), (4, 6, 7)] {
+			marks.push(Mark::Paint { cell: p.cell(r, c), galaxy: k });
+		}
+		(p, s, marks)
+	}
+
+	#[test]
+	fn screenshot_hint_uses_short_trials() {
+		let (p, s, marks) = screenshot_position();
+		let HintOutcome::Hint(h) = hint(&p, &s, &marks) else { panic!("no hint") };
+		assert_eq!(h.difficulty, Difficulty::Trial);
+		let inner: Vec<usize> = h.steps.iter().filter(|s| s.kind == StepKind::Rule(Rule::Trial)).map(|s| s.inner.len()).collect();
+		println!("target {:?}, {} steps, trials with {inner:?} steps", h.target, h.steps.len());
+		assert!(!inner.is_empty() && inner.iter().all(|&n| n <= 12), "{inner:?}");
 	}
 
 	#[test]

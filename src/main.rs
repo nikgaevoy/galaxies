@@ -362,6 +362,8 @@ struct TrialHints {
 	trials: Vec<usize>,
 	/// Per trial: steps from the assumption to the contradiction.
 	inner: Vec<usize>,
+	/// Per trial: beats it is told in on the page (see [`beats`]).
+	beats: Vec<usize>,
 	/// Hints of every level.
 	hints: usize,
 	/// Hints without a deduction (only the solution says so).
@@ -392,13 +394,14 @@ impl TrialHints {
 			format!("median {}, p90 {}, max {}", at(0.5), at(0.9), v[v.len() - 1])
 		}
 		format!(
-			"{} hints, {} with trials, {} unexplained; steps per hint: {}; trials per hint: {}; steps per trial: {}; {:.0} ms per hint (max {:.0})",
+			"{} hints, {} with trials, {} unexplained; steps per hint: {}; trials per hint: {}; steps per trial: {}; beats per trial: {}; {:.0} ms per hint (max {:.0})",
 			self.hints,
 			self.total.len(),
 			self.unexplained,
 			dist(&self.total),
 			dist(&self.trials),
 			dist(&self.inner),
+			dist(&self.beats),
 			self.time_ms / self.hints.max(1) as f64,
 			self.max_ms
 		)
@@ -456,6 +459,7 @@ fn cmd_hints(file: &str, limit: usize) -> Result<bool, String> {
 				let trials: Vec<_> = h.steps.iter().filter(|s| s.kind == StepKind::Rule(Rule::Trial)).collect();
 				stats.trials.push(trials.len());
 				stats.inner.extend(trials.iter().map(|s| s.inner.len()));
+				stats.beats.extend(trials.iter().map(|s| beats(&s.inner)));
 				stats.total.push(h.steps.len() + trials.iter().map(|s| s.inner.len()).sum::<usize>());
 			}
 			marks.push(match h.target {
@@ -508,4 +512,37 @@ fn step_kind(p: &Puzzle, s: &galaxies::assist::Step) -> String {
 			}
 		}
 	}
+}
+
+/// How many beats the page tells a trial's chain in (as `beatsOf` in the
+/// page): an exclusion used once goes with the step using it, a cell's
+/// galaxy found goes with the mirror or path it gives.
+fn beats(list: &[galaxies::assist::Step]) -> usize {
+	use galaxies::{assist::StepKind, engine::Rule};
+	let mut users = vec![Vec::new(); list.len()];
+	for (i, s) in list.iter().enumerate() {
+		for &j in &s.premise_steps {
+			users[j].push(i);
+		}
+	}
+	let rule = |s: &galaxies::assist::Step| match s.kind {
+		StepKind::Rule(r) => Some(r),
+		_ => None,
+	};
+	let own = |s: &galaxies::assist::Step| s.kind == StepKind::Contradiction || matches!(rule(s), Some(Rule::Assumption | Rule::Unreachable | Rule::Trial));
+	let into: Vec<Option<usize>> = list
+		.iter()
+		.enumerate()
+		.map(|(j, s)| {
+			if own(s) || users[j].len() != 1 {
+				return None;
+			}
+			let u = &list[users[j][0]];
+			let exclusion = rule(s).is_some() && (!s.edges.is_empty() || !s.positive);
+			let found = s.kind == StepKind::Only || rule(s) == Some(Rule::Articulation);
+			let leads = found && (rule(u) == Some(Rule::MirrorIn) || (s.kind == StepKind::Only && rule(u) == Some(Rule::Articulation)));
+			(exclusion || leads).then_some(users[j][0])
+		})
+		.collect();
+	(0..list.len()).filter(|&j| into[j].is_none()).count()
 }
