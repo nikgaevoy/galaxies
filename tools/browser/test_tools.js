@@ -128,9 +128,8 @@ async function run(browser, name, contextOptions) {
 	check(lines[0] === lines[1] && lines[0] > 0, `${name}: dashed lines to every mirror on the grid (${lines})`);
 	await page.screenshot({ path: `/tmp/galaxies-ui/${name}-mirror.png` });
 	// Mirrors that cannot be in the galaxy are dim: another center's cell
-	// (its area still open), or a closed area of another galaxy (galaxy 5,
-	// outlined above; its paint is lifted for a while, its walls stay);
-	// other mirrors are not.
+	// (its area still open; paint is lifted for a while), not a free one. A
+	// closed area of another galaxy: at the end, on a roomier puzzle.
 	const dims = await page.evaluate(() => {
 		const keep = S.symCell;
 		const painted = Int32Array.from(S.paint);
@@ -141,22 +140,26 @@ async function run(browser, name, contextOptions) {
 			for (let c = 0; c < S.paint.length; c++) {
 				if (S.paint[c] >= 0 || owner[c] >= 0) continue;
 				for (let k = 0; k < S.p.centers.length; k++) {
+					if (S.centerOf[c] >= 0 && S.centerOf[c] !== k) continue;
 					const m = mirrorCell(c, k);
 					if (!done.has(k) && m >= 0 && S.paint[m] < 0 && pred(m, k)) return [c, k];
 				}
 			}
 			return null;
 		};
+		// The tapped cell painted in the galaxy for a moment: the tool then
+		// shows just that galaxy's line.
 		const dim = (ck) => {
 			if (!ck) return null;
 			S.symCell = ck[0];
+			S.paint[ck[0]] = ck[1];
 			render();
 			const line = document.querySelector(`#board .symline[data-k="${ck[1]}"]`);
+			S.paint[ck[0]] = -1;
 			return { at: ck, dim: !!line && /opacity/.test(line.getAttribute("style")) };
 		};
 		const r = {
 			center: dim(find((m, k) => S.centerOf[m] >= 0 && S.centerOf[m] !== k && owner[m] < 0)),
-			closed: dim(find((m, k) => owner[m] >= 0 && owner[m] !== k && S.centerOf[m] < 0)),
 			free: dim(find((m) => owner[m] < 0 && S.centerOf[m] < 0)),
 		};
 		S.paint.set(painted);
@@ -165,8 +168,20 @@ async function run(browser, name, contextOptions) {
 		return r;
 	});
 	check(dims.center?.dim === true, `${name}: a mirror on another center's cell is dim (${JSON.stringify(dims.center)})`);
-	check(dims.closed?.dim === true, `${name}: a mirror in another galaxy's closed area is dim (${JSON.stringify(dims.closed)})`);
 	check(dims.free?.dim === false, `${name}: a free mirror is not dim (${JSON.stringify(dims.free)})`);
+	// A center's cell shows only its own galaxy, like a painted cell.
+	const centerLines = await page.evaluate(() => {
+		const keep = S.symCell;
+		const owner = galaxyFills();
+		const k = S.p.centers.findIndex((_, j) => owner[centerCells(j)[0]] < 0);
+		S.symCell = centerCells(k)[0];
+		render();
+		const lines = [...document.querySelectorAll("#board .symline")].map((l) => +l.dataset.k);
+		S.symCell = keep;
+		render();
+		return { k, lines };
+	});
+	check(centerLines.lines.length === 1 && centerLines.lines[0] === centerLines.k, `${name}: a center's cell shows only its own galaxy (${JSON.stringify(centerLines)})`);
 	await tap(await cellPt(cell));
 	check((await page.locator("#board .symline").count()) === 0, `${name}: tapping the cell again hides them`);
 	await tap(await cellPt(cell));
@@ -368,6 +383,36 @@ async function run(browser, name, contextOptions) {
 		await page.mouse.move(5, 5);
 		check((await page.locator("#g-hover *").count()) === 0, `${name}: leaving the board removes it`);
 	}
+
+	// A mirror in another galaxy's closed area is dim: on a 10x10 puzzle, one
+	// galaxy at a time walled in along its border in the solution, until a
+	// cell (painted for a moment, so that one line shows) mirrors into it.
+	const closedDim = await page.evaluate(() => {
+		setPuzzle(api({ cmd: "load", input: "bhzdnzqwkznzgzihzokomcri 10 10" }));
+		setTool("sym");
+		for (let g = 0; g < S.p.centers.length; g++) {
+			S.marks.fill(0);
+			S.p.edges.forEach(([a, b], e) => {
+				if ((S.p.owner[a] === g) !== (S.p.owner[b] === g)) S.marks[e] = 1;
+			});
+			const owner = galaxyFills();
+			for (let c = 0; c < S.paint.length; c++) {
+				if (owner[c] >= 0) continue;
+				for (let k = 0; k < S.p.centers.length; k++) {
+					if (S.centerOf[c] >= 0 && S.centerOf[c] !== k) continue;
+					const m = mirrorCell(c, k);
+					if (m < 0 || owner[m] !== g || g === k || S.centerOf[m] >= 0) continue;
+					S.symCell = c;
+					S.paint[c] = k;
+					render();
+					const line = document.querySelector(`#board .symline[data-k="${k}"]`);
+					return { g, c, k, dim: !!line && /opacity/.test(line.getAttribute("style")) };
+				}
+			}
+		}
+		return null;
+	});
+	check(closedDim?.dim === true, `${name}: a mirror in another galaxy's closed area is dim (${JSON.stringify(closedDim)})`);
 
 	check(errors.length === 0, `${name}: no page errors ${errors.join(" | ")}`);
 	await context.close();

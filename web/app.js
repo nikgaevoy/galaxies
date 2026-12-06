@@ -800,13 +800,14 @@ function completedGalaxies(owner) {
 }
 
 /** Dashed lines from the symmetry tool's cell through each unfinished
- * galaxy's center to the mirror cell (if on the grid). A painted cell shows
- * only its own galaxy. Mirrors that cannot be in the galaxy are dimmed. */
+ * galaxy's center to the mirror cell (if on the grid). A cell whose galaxy
+ * is known (a center's cell, a painted cell, a closed area) shows only its
+ * own galaxy. Mirrors that cannot be in the galaxy are dimmed. */
 function symOverlay(owner) {
 	const c = S.symCell;
 	if (S.tool !== "sym" || c === null) return "";
 	const done = completedGalaxies(owner);
-	const own = S.paint[c] >= 0 ? S.paint[c] : owner[c];
+	const own = S.centerOf[c] >= 0 ? S.centerOf[c] : S.paint[c] >= 0 ? S.paint[c] : owner[c];
 	const [r, cc] = cellRC(c);
 	const x0 = PAD + (cc + 0.5) * CS;
 	const y0 = PAD + (r + 0.5) * CS;
