@@ -257,7 +257,10 @@ async function run(browser, name, contextOptions, scale) {
 	});
 	check(trialHint !== null, `${name}: a hint needs a trial (${JSON.stringify(trialHint)})`);
 	for (let l = 0; l < 3; l++) await page.click("#btn-hint");
-	await page.locator("#panel [data-act='story'], #panel [data-act='inner']").first().click();
+	// A hint that is a trial opens as the story at once; else, by the button.
+	if (!(await page.evaluate(() => !!S.overlay.nav[S.overlay.nav.length - 1].story))) {
+		await page.locator("#panel [data-act='story'], #panel [data-act='inner']").first().click();
+	}
 	const story = () =>
 		page.evaluate(() => {
 			const top = S.overlay.nav[S.overlay.nav.length - 1];

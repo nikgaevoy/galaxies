@@ -564,17 +564,20 @@ function renderOverlay() {
 }
 
 /** The step shown: in a story, the main step of the current beat; with the
- * steps told along with it (`folded`) and the earlier steps it uses
- * (`premises`). */
+ * steps told along with it (`folded`) and the facts it uses (`premises`:
+ * steps of `list`, or, from outside a trial, of the chain around it). */
 function current(o) {
 	const top = o.nav[o.nav.length - 1];
 	if (!top.story) {
 		const step = top.list[top.idx];
-		return { list: top.list, step, folded: [], also: [], premises: step.premise_steps };
+		return { list: top.list, step, folded: [], also: [], premises: step.premise_steps.map((j) => ({ list: top.list, j })) };
 	}
 	const beat = top.beats[top.idx];
 	const inBeat = new Set(beat.steps);
-	const premises = [...new Set(beat.steps.flatMap((j) => top.list[j].premise_steps))].filter((j) => !inBeat.has(j)).sort((a, b) => a - b);
+	const inner = [...new Set(beat.steps.flatMap((j) => top.list[j].premise_steps))].filter((j) => !inBeat.has(j)).sort((a, b) => a - b);
+	// Facts from outside the trial, established in the chain around it.
+	const outer = [...new Set(beat.steps.flatMap((j) => top.list[j].outer_steps || []))].sort((a, b) => a - b);
+	const premises = [...inner.map((j) => ({ list: top.list, j })), ...outer.map((j) => ({ list: top.parent, j, outer: true }))];
 	const folded = beat.steps.filter((j) => j !== beat.main && !beat.also.includes(j));
 	return { list: top.list, step: top.list[beat.main], folded, also: beat.also, premises };
 }
@@ -634,9 +637,10 @@ function beatsOf(list) {
 	return beats.sort((a, b) => a.main - b.main);
 }
 
-/** Opens a trial's chain as a story, beat by beat. */
-function story(list) {
-	return { list, idx: 0, story: true, beats: beatsOf(list) };
+/** Opens a trial's chain (with the chain around it) as a story, beat by
+ * beat. */
+function story(list, parent) {
+	return { list, parent, idx: 0, story: true, beats: beatsOf(list) };
 }
 
 function badge(i) {
@@ -688,10 +692,10 @@ function stepOverlay(o, cells, edges, rings) {
 	}
 	// The galaxies of the facts this step follows from, in their colors
 	// (not of the exclusions seen at a glance).
-	const { main } = splitPremises(list, premises);
+	const { main } = splitPremises(premises);
 	const ringed = new Set([s.galaxy]);
-	for (const j of main) {
-		const k = list[j] && list[j].galaxy;
+	for (const e of main) {
+		const k = e.list[e.j] && e.list[e.j].galaxy;
 		if (k === null || k === undefined || ringed.has(k)) continue;
 		ringed.add(k);
 		const [x, y] = centerXY(k);
@@ -699,10 +703,10 @@ function stepOverlay(o, cells, edges, rings) {
 	}
 	// Number the facts this step follows from at their cells (one number per
 	// cell); exclusions seen at a glance are only shaded.
-	for (const j of premises) if (list[j] && isGlance(list[j])) for (const c of list[j].cells) cells += cellRect(c, css("--premise"));
+	for (const e of premises) if (e.list[e.j] && isGlance(e.list[e.j])) for (const c of e.list[e.j].cells) cells += cellRect(c, css("--premise"));
 	const numbered = new Set();
-	main.forEach((j, i) => {
-		const p = list[j];
+	main.forEach((e, i) => {
+		const p = e.list[e.j];
 		if (!p || !p.cells.length) return;
 		for (const c of p.cells) cells += cellRect(c, css("--premise"));
 		if (numbered.has(p.cells[0])) return;
@@ -1139,11 +1143,16 @@ function isGlance(s) {
 	return s.kind === "rule" && (s.rule === "symmetry" || s.rule === "unreachable") && s.in_sight;
 }
 
-/** Premises (step indices) worth numbering, and those seen at a glance. */
-function splitPremises(list, premises) {
-	const main = premises.filter((j) => !isGlance(list[j]));
-	const glance = premises.filter((j) => isGlance(list[j]));
+/** Premises worth numbering, and those seen at a glance. */
+function splitPremises(premises) {
+	const main = premises.filter((e) => !isGlance(e.list[e.j]));
+	const glance = premises.filter((e) => isGlance(e.list[e.j]));
 	return { main, glance };
+}
+
+/** The "why?" button of a premise. */
+function whyButton(e) {
+	return `<button data-act="why" data-step="${e.j}"${e.outer ? ' data-outer="1"' : ""}>${esc(t("why"))}</button>`;
 }
 
 /** Navigation over an explanation: a stack of (list of steps, index). */
@@ -1207,18 +1216,19 @@ function stepsNav(o) {
 	}
 	if (premises.length) {
 		// Exclusions seen at a glance go in one line, unnumbered.
-		const { main, glance } = splitPremises(list, premises);
+		const { main, glance } = splitPremises(premises);
 		html += `<p class="muted">${esc(t("follows_from"))}</p><ol class="premises">`;
 		const shown = o.showAll ? main.length : 5;
-		main.slice(0, shown).forEach((j, i) => {
-			const p = list[j];
-			html += `<li>${badge(i)} ${galaxySwatch(p.galaxy)}${esc(stepText(p))} <button data-act="why" data-step="${j}">${esc(t("why"))}</button></li>`;
+		main.slice(0, shown).forEach((e, i) => {
+			const p = e.list[e.j];
+			html += `<li>${badge(i)} ${galaxySwatch(p.galaxy)}${esc(stepText(p))} ${whyButton(e)}</li>`;
 		});
 		if (glance.length && !o.showGlance) {
 			html += `<li class="glance">${esc(t("glance", { n: glance.length }))} <button data-act="glance">${esc(t("glance_show"))}</button></li>`;
 		} else {
-			for (const j of glance) {
-				html += `<li class="glance">${galaxySwatch(list[j].galaxy)}${esc(stepText(list[j]))} <button data-act="why" data-step="${j}">${esc(t("why"))}</button></li>`;
+			for (const e of glance) {
+				const p = e.list[e.j];
+				html += `<li class="glance">${galaxySwatch(p.galaxy)}${esc(stepText(p))} ${whyButton(e)}</li>`;
 			}
 		}
 		html += "</ol>";
@@ -1252,19 +1262,21 @@ $("panel").addEventListener("click", (ev) => {
 		o.showAll = false;
 		o.showGlance = false;
 		const top = o.nav[o.nav.length - 1];
-		if (act === "why") o.nav.push({ list: top.list, idx: +ev.target.closest("[data-step]").dataset.step });
-		else if (act === "inner") {
+		if (act === "why") {
+			const b = ev.target.closest("[data-step]");
+			o.nav.push({ list: b.dataset.outer ? top.parent : top.list, idx: +b.dataset.step });
+		} else if (act === "inner") {
 			// From the assumption on, beat by beat.
-			o.nav.push(story(current(o).step.inner));
+			o.nav.push(story(current(o).step.inner, top.list));
 		} else if (act === "story") {
-			o.nav.push(story(top.list[+ev.target.closest("[data-step]").dataset.step].inner));
+			o.nav.push(story(top.list[+ev.target.closest("[data-step]").dataset.step].inner, top.list));
 		} else if (act === "prev") top.idx = Math.max(0, top.idx - 1);
 		else if (act === "next") top.idx = Math.min(top.beats.length - 1, top.idx + 1);
 		else o.nav.pop();
 		renderOverlay();
 		refreshPanel();
 	} else if (act === "hint-next") {
-		o.level++;
+		nextHintLevel(o);
 		renderOverlay();
 		refreshPanel();
 	} else if (act === "hint-apply") {
@@ -1280,11 +1292,19 @@ $("panel").addEventListener("click", (ev) => {
 
 // ---------------------------------------------------------------- help
 
+/** Shows the next level of a hint. A hint that is a trial itself explains
+ * itself by the trial, told step by step: its premises alone say little. */
+function nextHintLevel(o) {
+	o.level++;
+	const root = o.nav.length === 1 && o.nav[0].list[o.nav[0].idx];
+	if (o.level === 3 && root && root.kind === "rule" && root.rule === "trial" && root.inner.length) o.nav.push(story(root.inner, o.nav[0].list));
+}
+
 function onHint() {
 	if (!S.p) return;
 	const o = S.overlay;
 	if (o && o.type === "hint" && o.level < 3) {
-		o.level++;
+		nextHintLevel(o);
 		renderOverlay();
 		refreshPanel();
 		return;

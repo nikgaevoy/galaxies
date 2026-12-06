@@ -270,6 +270,7 @@ fn step_json(s: &Step) -> Value {
 		"inner": s.inner.iter().map(step_json).collect::<Vec<_>>(),
 		"premise_steps": s.premise_steps,
 		"in_sight": s.in_sight,
+		"outer_steps": s.outer_steps,
 	})
 }
 

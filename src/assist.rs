@@ -59,6 +59,9 @@ pub struct Step {
 	pub premise_steps: Vec<usize>,
 	/// Whether all the step uses is in sight on the board.
 	pub in_sight: bool,
+	/// For a step inside a trial: the steps of the enclosing chain that
+	/// establish the facts it uses from outside the trial.
+	pub outer_steps: Vec<usize>,
 }
 
 /// What a hint tells.
@@ -687,6 +690,12 @@ impl<'a, 'p> Chain<'a, 'p> {
 		}
 	}
 
+	/// Of `facts`, those from outside the trial (not established by a step
+	/// here), by their place among the outer facts.
+	fn outer_of(&self, facts: &[Fact]) -> Vec<usize> {
+		facts.iter().filter(|f| !self.step_of.contains_key(f)).filter_map(|f| self.outer.iter().position(|o| o == f)).collect()
+	}
+
 	/// The mark behind a fact, if the fact is just the player's mark.
 	fn mark_of(&self, f: Fact) -> Option<usize> {
 		if let Fact::Mark(i) = f {
@@ -741,6 +750,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 				marks.push(self.engine.marks()[i]);
 			}
 		}
+		let outer_steps = self.outer_of(&c.facts);
 		self.steps.push(Step {
 			kind: StepKind::Contradiction,
 			galaxy: None,
@@ -753,6 +763,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 			inner: Vec::new(),
 			premise_steps,
 			in_sight: false,
+			outer_steps,
 		});
 	}
 
@@ -808,6 +819,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 				self.only_seen.insert((c, k));
 				self.cost += ONLY_WEIGHT;
 				let premise_steps = self.premise_steps(&outs);
+				let outer_steps = self.outer_of(&outs);
 				self.step_of.insert(f, self.steps.len());
 				self.steps.push(Step {
 					kind: StepKind::Only,
@@ -821,6 +833,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 					inner: Vec::new(),
 					premise_steps,
 					in_sight: false,
+					outer_steps,
 				});
 			}
 		}
@@ -872,6 +885,15 @@ impl<'a, 'p> Chain<'a, 'p> {
 			for &i in used {
 				self.marks.insert(i);
 			}
+			// The trial's steps name the outside facts they use by their place
+			// among its premises: now by the steps here establishing them.
+			let here: Vec<Option<usize>> = r.premises.iter().map(|f| self.step_of.get(f).copied()).collect();
+			for s in &mut inner {
+				let mut outer: Vec<usize> = s.outer_steps.iter().filter_map(|&i| here.get(i).copied().flatten()).collect();
+				outer.sort_unstable();
+				outer.dedup();
+				s.outer_steps = outer;
+			}
 		}
 		// A trial costs its refutation too, a step made under an assumption
 		// more than one about the board.
@@ -905,6 +927,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 			inner,
 			premise_steps,
 			in_sight,
+			outer_steps: self.outer_of(&r.premises),
 		});
 	}
 }
@@ -1082,5 +1105,71 @@ mod tests {
 			ContradictionOutcome::Contradiction { marks, .. } => assert_eq!(marks, [paint]),
 			ContradictionOutcome::Consistent => panic!("missed the wrong paint"),
 		}
+	}
+}
+
+#[cfg(test)]
+mod screenshot12 {
+	use super::*;
+	use crate::search;
+
+	/// A 12x12 position from a player's screenshot (their walls and paint)
+	/// where the hint is a trial whose steps use facts from outside it.
+	#[test]
+	fn trial_steps_name_outside_facts() {
+		let centers = vec![
+			(0, 12), (2, 11), (5, 15), (5, 22), (6, 1), (7, 19), (8, 7), (8, 13), (9, 0), (10, 4), (10, 12), (14, 6), (14, 15),
+			(15, 3), (17, 0), (16, 18), (18, 5), (18, 12), (19, 14), (20, 22), (20, 4), (21, 16), (22, 3), (22, 9), (22, 13), (22, 19),
+		];
+		let p = Puzzle::new(12, 12, centers).unwrap();
+		let s = search::solve(&p, &[], 1).solutions.remove(0);
+		// Walls above and left of cells (row, column).
+		let above = [(1, 4), (1, 6), (2, 5), (2, 8), (3, 1), (4, 0), (4, 7), (5, 6), (6, 0), (6, 6), (6, 11), (7, 1), (8, 9),
+			(9, 2), (9, 3), (9, 4), (9, 5), (9, 6), (9, 7), (9, 8), (9, 9), (9, 10), (9, 11), (10, 2), (10, 3), (10, 6), (10, 8),
+			(11, 1), (11, 2), (11, 4), (11, 5), (11, 6), (11, 7), (11, 9), (11, 10)];
+		let left = [(1, 1), (2, 1), (4, 1), (5, 1), (7, 1), (8, 1), (9, 1), (10, 1), (3, 2), (4, 2), (5, 2), (9, 2), (5, 3), (7, 3), (8, 3),
+			(7, 4), (9, 4), (10, 4), (11, 4), (3, 5), (5, 6), (9, 6), (11, 6), (2, 7), (3, 7), (5, 7), (6, 7), (9, 7), (10, 8), (11, 8),
+			(2, 9), (3, 9), (4, 9), (5, 9), (10, 9), (11, 9), (0, 11), (1, 11), (2, 11), (3, 11), (4, 11), (5, 11), (9, 11), (10, 11), (11, 11)];
+		let mut marks: Vec<Mark> = Vec::new();
+		for (r, c) in above {
+			marks.push(Mark::Edge { edge: p.edge_between(p.cell(r - 1, c), p.cell(r, c)).unwrap(), kind: MarkKind::Wall });
+		}
+		for (r, c) in left {
+			marks.push(Mark::Edge { edge: p.edge_between(p.cell(r, c - 1), p.cell(r, c)).unwrap(), kind: MarkKind::Wall });
+		}
+		// Painted areas: each in the galaxy of its first cell.
+		let areas: [&[(usize, usize)]; 17] = [
+			&[(2, 9), (2, 10), (3, 9), (3, 10), (4, 9), (4, 10), (5, 9), (5, 10)],
+			&[(0, 11), (1, 11), (2, 11), (3, 11), (4, 11), (5, 11)],
+			&[(7, 0), (8, 0), (9, 0), (10, 0)],
+			&[(9, 2), (9, 3)],
+			&[(9, 6)],
+			&[(5, 6)],
+			&[(10, 8), (11, 8)],
+			&[(9, 11), (10, 11), (11, 11)],
+			&[(11, 4), (11, 5)],
+			&[(11, 6), (11, 7)],
+			&[(11, 9), (11, 10)],
+			&[(1, 0), (2, 0), (3, 0), (3, 1), (4, 1), (5, 1)],
+			&[(2, 1), (2, 2), (3, 2), (3, 3), (3, 4), (4, 3), (4, 4), (5, 3), (5, 4), (5, 5), (6, 5), (6, 6)],
+			&[(3, 5), (3, 6), (4, 6), (4, 7), (5, 7), (5, 8)],
+			&[(9, 4), (9, 5), (9, 7), (9, 8), (9, 9), (9, 10), (10, 4), (10, 5), (10, 6), (10, 7), (10, 9), (10, 10)],
+			&[(4, 0), (5, 0)],
+			&[(10, 1), (10, 2), (10, 3)],
+		];
+		for area in areas {
+			let k = s.owner[p.cell(area[0].0, area[0].1)];
+			for &(r, c) in area {
+				marks.push(Mark::Paint { cell: p.cell(r, c), galaxy: k });
+			}
+		}
+		assert!(!marks.iter().any(|m| is_wrong(&p, &s, m)));
+		let HintOutcome::Hint(h) = hint(&p, &s, &marks) else { panic!("no hint") };
+		assert_eq!(h.target, Target::Wall(p.edge_between(p.cell(7, 10), p.cell(8, 10)).unwrap()));
+		let trial = h.steps.last().unwrap();
+		assert_eq!(trial.kind, StepKind::Rule(Rule::Trial));
+		// Some step inside names the reachability fact it uses from outside.
+		let outside: Vec<usize> = trial.inner.iter().flat_map(|s| s.outer_steps.iter().copied()).collect();
+		assert!(outside.iter().any(|&j| h.steps[j].kind == StepKind::Rule(Rule::Unreachable)), "{outside:?}");
 	}
 }
