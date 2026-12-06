@@ -232,19 +232,21 @@ fn best_target(
 	all.sort_by_key(|(t, _)| !focused(t));
 	for (target, fact) in all {
 		let rank_focus = !focused(&target);
+		// A cell's galaxy says more than a wall: worth a short step more.
+		let preference = if matches!(target, Target::Paint(..)) { PAINT_PREFERENCE } else { 0 };
 		let mut chain = Chain::new(engine, trials, None);
 		let beat = best.as_ref().map(|(r, _, _)| *r).or(bound);
 		if let Some((f, c)) = beat {
 			if f && !rank_focus {
 				// A focused target beats any other.
 			} else if f == rank_focus {
-				chain.limit = c.saturating_sub(1);
+				chain.limit = (c + preference).saturating_sub(1);
 			} else {
 				continue;
 			}
 		}
 		chain.fact(fact);
-		let rank = (rank_focus, chain.cost);
+		let rank = (rank_focus, chain.cost.saturating_sub(preference));
 		if chain.over() || beat.is_some_and(|r| r <= rank) {
 			continue;
 		}
@@ -383,6 +385,10 @@ fn refutation(mut engine: Engine, difficulty: Difficulty) -> Option<(Vec<Step>, 
 /// How many times as much a step under an assumption costs as one about the
 /// board: the assumption has to be kept in mind all along.
 const HYPOTHETICAL: u32 = 2;
+
+/// How much more explanation a cell's galaxy is worth than a wall: a wall
+/// and then the cell's last galaxy left (see [`Rule::weight`]).
+const PAINT_PREFERENCE: u32 = ONLY_WEIGHT + 5;
 
 /// What a trial adds to an explanation besides its premises.
 fn trial_cost(refutation: u32) -> u32 {
@@ -533,7 +539,7 @@ impl Trials {
 				engine.undo(cp);
 			};
 			for (i, (least, _)) in refuted.iter().enumerate().take(TRY) {
-				if choice.as_ref().is_some_and(|(b, _)| (!focus, *least) >= *b) {
+				if choice.as_ref().is_some_and(|(b, _)| (!focus, least.saturating_sub(PAINT_PREFERENCE)) >= *b) {
 					break;
 				}
 				consider(self, engine, &mut choice, vec![i]);
@@ -559,7 +565,7 @@ impl Trials {
 				.collect();
 			groups.sort();
 			for (least, group) in groups.into_iter().take(TRY) {
-				if choice.as_ref().is_some_and(|(b, _)| (!focus, least) >= *b) {
+				if choice.as_ref().is_some_and(|(b, _)| (!focus, least.saturating_sub(PAINT_PREFERENCE)) >= *b) {
 					break;
 				}
 				consider(self, engine, &mut choice, group);
@@ -1173,3 +1179,4 @@ mod screenshot12 {
 		assert!(outside.iter().any(|&j| h.steps[j].kind == StepKind::Rule(Rule::Unreachable)), "{outside:?}");
 	}
 }
+

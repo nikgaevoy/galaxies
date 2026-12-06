@@ -119,7 +119,7 @@ async function run(browser, name, contextOptions) {
 		for (let c = 0; c < S.p.owner.length; c++) {
 			const k = S.p.owner[c];
 			const m = mirrorCell(c, k);
-			if (S.centerOf[c] < 0 && m >= 0 && m !== c) return { k, c, m };
+			if (S.centerOf[c] < 0 && m >= 0 && m !== c && S.paint[c] < 0 && S.paint[m] < 0) return { k, c, m };
 		}
 	});
 	await tap(await centerPt(plan.k));

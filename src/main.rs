@@ -534,10 +534,29 @@ fn beats(list: &[galaxies::assist::Step]) -> usize {
 		_ => None,
 	};
 	let own = |s: &galaxies::assist::Step| s.kind == StepKind::Contradiction || matches!(rule(s), Some(Rule::Assumption | Rule::Unreachable | Rule::Trial));
+	// An edge assumed open: what follows about its two cells' galaxies from
+	// it alone goes with it.
+	let mut opening = std::collections::HashSet::new();
+	let a0 = list.iter().position(|s| rule(s) == Some(Rule::Assumption));
+	if let Some(a0) = a0
+		&& !list[a0].edges.is_empty()
+		&& list[a0].positive
+	{
+		for (j, s) in list.iter().enumerate() {
+			let about = s.edges.is_empty() && s.cells.len() == 1 && list[a0].cells.contains(&s.cells[0]);
+			let from_here = s.premise_steps.iter().all(|i| *i == a0 || opening.contains(i));
+			if j != a0 && about && from_here && (s.kind == StepKind::Only || (rule(s).is_some() && !s.positive)) {
+				opening.insert(j);
+			}
+		}
+	}
 	let into: Vec<Option<usize>> = list
 		.iter()
 		.enumerate()
 		.map(|(j, s)| {
+			if opening.contains(&j) {
+				return a0;
+			}
 			if rule(s) == Some(Rule::Assumption) {
 				return users[j].iter().copied().find(|&i| rule(&list[i]) == Some(Rule::MirrorIn) && list[i].premise_steps.len() == 1);
 			}

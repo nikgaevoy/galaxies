@@ -579,7 +579,7 @@ function current(o) {
 	const outer = [...new Set(beat.steps.flatMap((j) => top.list[j].outer_steps || []))].sort((a, b) => a - b);
 	const premises = [...inner.map((j) => ({ list: top.list, j })), ...outer.map((j) => ({ list: top.parent, j, outer: true }))];
 	const folded = beat.steps.filter((j) => j !== beat.main && !beat.also.includes(j));
-	return { list: top.list, step: top.list[beat.main], folded, also: beat.also, premises };
+	return { list: top.list, step: top.list[beat.main], folded, also: beat.also, premises, open: beat.open };
 }
 
 /** A trial's chain in beats, the way a person would tell it: an exclusion
@@ -595,7 +595,25 @@ function beatsOf(list) {
 	list.forEach((s, i) => s.premise_steps.forEach((j) => users[j].push(i)));
 	const own = (s) => s.kind === "contradiction" || (s.kind === "rule" && ["assumption", "unreachable", "trial"].includes(s.rule));
 	const isRule = (s, rule) => s.kind === "rule" && s.rule === rule;
+	// An edge assumed open: the two cells share a galaxy, and what follows
+	// about their galaxies from that alone (the one galaxy they can share)
+	// goes with the assumption.
+	const a0 = list.findIndex((s) => isRule(s, "assumption"));
+	const opening = new Set();
+	let open = null;
+	if (a0 >= 0 && list[a0].edges.length && list[a0].positive) {
+		const pair = new Set(list[a0].cells);
+		list.forEach((s, j) => {
+			if (j === a0 || s.edges.length || s.cells.length !== 1 || !pair.has(s.cells[0])) return;
+			if (!s.premise_steps.every((i) => i === a0 || opening.has(i))) return;
+			if (s.kind === "only" || (s.kind === "rule" && !s.positive)) {
+				opening.add(j);
+				if (s.kind === "only") open = s.galaxy;
+			}
+		});
+	}
 	const into = list.map((s, j) => {
+		if (opening.has(j)) return a0;
 		if (isRule(s, "assumption")) {
 			// Its mirror, if that follows from it alone.
 			const m = users[j].find((i) => isRule(list[i], "mirror_in") && list[i].premise_steps.length === 1);
@@ -629,6 +647,7 @@ function beatsOf(list) {
 			b.steps.push(...steps);
 		} else {
 			const beat = { main: r, also: [], steps: [...steps] };
+			if (r === a0 && open !== null) beat.open = open;
 			same.set(key, beat);
 			beats.push(beat);
 		}
@@ -648,8 +667,13 @@ function badge(i) {
 }
 
 function stepOverlay(o, cells, edges, rings) {
-	const { list, step: s, folded, also, premises } = current(o);
+	const { list, step: s, folded, also, premises, open } = current(o);
 	const top = o.nav[o.nav.length - 1];
+	if (open !== undefined) {
+		// The one galaxy the two cells can share.
+		const [x, y] = centerXY(open);
+		rings += `<circle class="ring" cx="${x}" cy="${y}" r="${CS * 0.34}"/><circle cx="${x}" cy="${y}" r="${CS * 0.26}" style="fill:none;stroke:${galaxyColor(open)};stroke-width:4"/>`;
+	}
 	if (top.story) {
 		// What the trial has imagined so far: cells put in a galaxy, outlined
 		// with dashes in its color, and walls, dashed.
@@ -1197,19 +1221,22 @@ function galaxySwatch(k) {
 }
 
 function stepsNav(o) {
-	const { list, step, folded, premises } = current(o);
+	const { list, step, folded, premises, open } = current(o);
 	const top = o.nav[o.nav.length - 1];
 	let html = "";
+	const opened = open !== undefined;
 	if (top.story) {
 		// A trial, told beat by beat from the assumption to the contradiction.
 		html += `<p class="muted">${esc(t("story_step", { i: top.idx + 1, n: top.beats.length }))}</p>`;
 		if (top.idx === 0 && list[list.length - 1].kind === "contradiction") html += `<p class="muted">${esc(t("story_goal"))}</p>`;
-		// The steps that lead to the main one in this beat.
-		if (folded.length) {
+		// The steps that lead to the main one in this beat (for an edge
+		// assumed open, its text says it all).
+		if (folded.length && !opened) {
 			html += `<ul class="beat">${folded.map((j) => `<li>${galaxySwatch(list[j].galaxy)}${esc(stepText(list[j]))}</li>`).join("")}</ul>`;
 		}
 	}
-	html += `<p>${top.story && folded.length ? "⇒ " : ""}${galaxySwatch(step.galaxy)}${esc(stepText(step))}</p>`;
+	if (opened) html += `<p>${esc(stepText(step))}</p><p>⇒ ${galaxySwatch(open)}${esc(t("story_open"))}</p>`;
+	else html += `<p>${top.story && folded.length ? "⇒ " : ""}${galaxySwatch(step.galaxy)}${esc(stepText(step))}</p>`;
 	if (top.story) {
 		html += `<p><button data-act="prev" title="${esc(t("story_prev"))}"${top.idx ? "" : " disabled"}>◀</button> ` +
 			`<button data-act="next" class="primary"${top.idx + 1 < top.beats.length ? "" : " disabled"}>${esc(t("story_next"))} ▶</button></p>`;

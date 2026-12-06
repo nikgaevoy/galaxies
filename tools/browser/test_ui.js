@@ -295,6 +295,23 @@ async function run(browser, name, contextOptions, scale) {
 	check(st.idx === st.n - 1 && st.kind === "contradiction", `${name}: the last step is the contradiction`);
 	await page.screenshot({ path: `${out}/${name}-trial-story.png` });
 
+	// An edge assumed open: the first beat says both cells are in the one
+	// galaxy they can share.
+	const opening = await page.evaluate(() => {
+		const step = (o) => ({ kind: "rule", rule: "", positive: false, edges: [], cells: [], premise_steps: [], galaxy: null, inner: [], ...o });
+		const list = [
+			step({ rule: "assumption", positive: true, edges: [5], cells: [1, 2] }),
+			step({ rule: "nowall", cells: [2], premise_steps: [0], galaxy: 3 }),
+			step({ kind: "only", cells: [2], premise_steps: [1], galaxy: 4 }),
+			step({ kind: "only", cells: [1], premise_steps: [0], galaxy: 4 }),
+			step({ rule: "mirror_in", positive: true, cells: [9], premise_steps: [2], galaxy: 4 }),
+			step({ kind: "contradiction", cells: [9], premise_steps: [3, 4] }),
+		];
+		const beats = beatsOf(list);
+		return { open: beats[0].open, first: beats[0].steps, n: beats.length };
+	});
+	check(opening.open === 4 && [0, 1, 2, 3].every((j) => opening.first.includes(j)), `${name}: an edge assumed open puts both cells in their one shared galaxy first (${JSON.stringify(opening)})`);
+
 	// Exclusions seen at a glance (the mirror is another center's cell) go in
 	// one line, shown on request.
 	const glance = await page.evaluate(() => {
