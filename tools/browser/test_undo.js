@@ -213,7 +213,9 @@ async function run(browser, name, contextOptions) {
 	await page.click("#btn-redo");
 	check((await snap()) === snaps[n - 2], `${name}: redo works after reload`);
 	// A new move drops the redo tail.
-	const another = free.find((e) => !(JSON.parse(snaps[n - 2]).m[e]));
+	// (an edge with no wall, not even one from painting)
+	const unwalled = await page.evaluate((free) => free.filter((e) => !hasWall(e)), free);
+	const another = unwalled.find((e) => !(JSON.parse(snaps[n - 2]).m[e]));
 	await tap(await edgePt(another));
 	const [len2, pos2] = await hist();
 	check(len2 === n - 1 && pos2 === n - 1 && (await page.locator("#btn-redo").isDisabled()), `${name}: a new move after undo drops the redo tail (${len2}/${pos2})`);
