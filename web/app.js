@@ -140,7 +140,9 @@ function loadInput(input) {
 
 function updateInfo() {
 	if (!S.p) return;
-	$("info").textContent = t("info", { w: S.p.width, h: S.p.height, level: gradeName() }) + (isSolved() ? " · ✓" : "");
+	// With the trials the puzzle needs, if any.
+	const level = gradeName() + (S.p.trials ? ` (${S.p.trials})` : "");
+	$("info").textContent = t("info", { w: S.p.width, h: S.p.height, level }) + (isSolved() ? " · ✓" : "");
 }
 
 function gradeName(grade) {
@@ -1456,6 +1458,45 @@ $("btn-new").addEventListener("click", () => {
 });
 
 $("gen-size").addEventListener("change", () => ($("gen-custom").hidden = $("gen-size").value !== "custom"));
+
+// The generator's settings are kept between visits.
+const GEN_STORE = "galaxies.gen.v1";
+const GEN_FIELDS = { "gen-size": "value", "gen-w": "value", "gen-h": "value", "gen-level": "value", "gen-holes": "checked" };
+
+function saveGenSettings() {
+	const settings = {};
+	for (const [id, prop] of Object.entries(GEN_FIELDS)) settings[id] = $(id)[prop];
+	try {
+		localStorage.setItem(GEN_STORE, JSON.stringify(settings));
+	} catch (e) {
+		// Storage may be unavailable; the settings just are not kept.
+	}
+}
+
+function loadGenSettings() {
+	let settings = null;
+	try {
+		settings = JSON.parse(localStorage.getItem(GEN_STORE) || "null");
+	} catch (e) {
+		settings = null;
+	}
+	if (!settings) return;
+	for (const [id, prop] of Object.entries(GEN_FIELDS)) {
+		const v = settings[id];
+		if (v === undefined) continue;
+		// A select keeps only a value it offers.
+		if (prop === "value" && $(id).tagName === "SELECT" && ![...$(id).options].some((o) => o.value === v)) continue;
+		$(id)[prop] = v;
+	}
+	$("gen-custom").hidden = $("gen-size").value !== "custom";
+}
+
+for (const id of Object.keys(GEN_FIELDS)) {
+	$(id).addEventListener("change", saveGenSettings);
+	$(id).addEventListener("input", saveGenSettings);
+}
+$("gen-go").addEventListener("click", saveGenSettings);
+loadGenSettings();
 
 $("gen-go").addEventListener("click", () => {
 	let [w, h] = $("gen-size").value.split("x").map(Number);

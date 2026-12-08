@@ -37,7 +37,7 @@ const TEXTS = {
 			"<li>Кисть: повторное касание стирает цвет; «симметрично» красит заодно и симметричную клетку; «?» помечает клетку, с которой хочется разобраться, — подсказка начнёт с неё. «Отразить стены» достраивает стены, симметричные стенам вокруг клеток выбранного цвета, «Обвести» обводит эти клетки стеной.</li>" +
 			"<li><b>Отразить всё</b> ставит очевидные стены: между клетками разных центров и симметричные уже поставленным.</li>" +
 			"<li><b>Хвост ошибок</b> подсвечивает первый неверный ход и все ходы после него. <b>Противоречие</b> показывает, какие ваши отметки не могут быть верны одновременно.</li>" +
-			"<li>Уровни: <b>лёгкий</b> — хватает простых правил; <b>средний</b> — нужно следить, чтобы галактики оставались цельными; <b>сложный</b> — иногда приходится пробовать варианты; <b>очень сложный</b> — пробовать приходится много.</li>" +
+			"<li>Уровни: <b>лёгкий</b> — хватает простых правил; <b>средний</b> — нужно следить, чтобы галактики оставались цельными; <b>сложный</b> — иногда приходится пробовать варианты; <b>очень сложный</b> — пробовать приходится много. Число в скобках после уровня — сколько пробных предположений нужно этому пазлу.</li>" +
 			"<li>Клавиши: Ctrl+Z / Ctrl+Y — отмена и повтор; W, X, B, S — стена, крестик, кисть, оси; H — подсказка.</li></ul></details>",
 		new: "Новый",
 		new_game: "Новая игра",
@@ -198,7 +198,7 @@ const TEXTS = {
 			"<li>Brush: tap again to erase; “symmetric” also paints the mirror cell; “?” marks a cell you want to figure out, and hints start with it. “Mirror walls” adds the walls symmetric to those around the cells of the chosen color, “Outline” walls those cells in.</li>" +
 			"<li><b>Mirror all</b> places the obvious walls: between cells of different centers, and symmetric to walls already placed.</li>" +
 			"<li><b>Error tail</b> highlights the first wrong move and every move after it. <b>Contradiction</b> shows which of your marks cannot all be right.</li>" +
-			"<li>Levels: <b>easy</b>: simple rules suffice; <b>medium</b>: you need to keep galaxies in one piece; <b>hard</b>: sometimes you have to try options; <b>very hard</b>: you have to try a lot.</li>" +
+			"<li>Levels: <b>easy</b>: simple rules suffice; <b>medium</b>: you need to keep galaxies in one piece; <b>hard</b>: sometimes you have to try options; <b>very hard</b>: you have to try a lot. The number in brackets after the level: how many trial assumptions this puzzle needs.</li>" +
 			"<li>Keys: Ctrl+Z / Ctrl+Y undo and redo; W, X, B, S: wall, cross, brush, mirror; H: hint.</li></ul></details>",
 		new: "New",
 		new_game: "New game",

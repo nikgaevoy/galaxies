@@ -353,6 +353,39 @@ async function run(browser, name, contextOptions) {
 		const cyrillic = /[а-яё]/i.test(info);
 		check(lang === "ru" ? cyrillic : !cyrillic, `${name}: info line in ${lang} ("${info}")`);
 	}
+	// A puzzle that needs trials shows how many after its grade; one that
+	// needs none shows none.
+	check(!/\(/.test(await page.locator("#info").innerText()), `${name}: no number for a puzzle without trials`);
+	await page.evaluate(() => loadInput("bhzdnzqwkznzgzihzokomcri 10 10"));
+	const trialsInfo = await page.evaluate(() => [$("info").textContent, S.p.trials]);
+	check(trialsInfo[1] > 0 && trialsInfo[0].includes(`(${trialsInfo[1]})`), `${name}: the trials a puzzle needs, after its grade (${JSON.stringify(trialsInfo)})`);
+	await page.evaluate(() => loadInput("cdcntdwd 5 5"));
+
+	// The generator's settings are kept: set them, reload, find them again.
+	await page.click("#btn-new");
+	await page.selectOption("#gen-size", "custom");
+	await page.fill("#gen-w", "9");
+	await page.fill("#gen-h", "11");
+	await page.selectOption("#gen-level", "trial");
+	await page.check("#gen-holes");
+	await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach((d) => d.close()));
+	await page.reload();
+	await page.waitForSelector("body[data-ready='1']");
+	await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach((d) => d.close()));
+	const kept = await page.evaluate(() => ({
+		size: $("gen-size").value,
+		w: $("gen-w").value,
+		h: $("gen-h").value,
+		level: $("gen-level").value,
+		holes: $("gen-holes").checked,
+		custom: !$("gen-custom").hidden,
+	}));
+	check(JSON.stringify(kept) === JSON.stringify({ size: "custom", w: "9", h: "11", level: "trial", holes: true, custom: true }), `${name}: the generator's settings are kept (${JSON.stringify(kept)})`);
+	await page.evaluate(() => {
+		$("gen-holes").checked = false;
+		saveGenSettings();
+	});
+
 	// Asking for a very hard 5x5 cannot succeed: the page says so.
 	await page.evaluate(() => {
 		$("gen-size").value = "5x5";
