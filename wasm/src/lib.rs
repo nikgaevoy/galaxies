@@ -297,7 +297,7 @@ fn hint(l: &Loaded, marks: &[Mark], focus: &[usize]) -> Value {
 fn contradiction(l: &Loaded, marks: &[Mark]) -> Value {
 	match assist::contradiction(&l.puzzle, &l.solution, marks) {
 		ContradictionOutcome::Consistent => json!({ "status": "consistent" }),
-		ContradictionOutcome::Contradiction { marks, steps, difficulty } => {
+		ContradictionOutcome::Contradiction { marks, steps, story, difficulty } => {
 			let set = marks_json(&marks);
 			json!({
 				"status": "contradiction",
@@ -305,6 +305,7 @@ fn contradiction(l: &Loaded, marks: &[Mark]) -> Value {
 				"paints": set["paints"],
 				"difficulty": difficulty_name(difficulty),
 				"steps": steps.iter().map(step_json).collect::<Vec<_>>(),
+				"story": story.iter().map(step_json).collect::<Vec<_>>(),
 			})
 		}
 	}

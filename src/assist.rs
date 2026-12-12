@@ -98,8 +98,11 @@ pub enum ContradictionOutcome {
 	/// The marks agree with the solution.
 	Consistent,
 	/// A minimal set of marks that cannot hold together, with the chain of
-	/// deductions (empty if only search shows it).
-	Contradiction { marks: Vec<Mark>, steps: Vec<Step>, difficulty: Difficulty },
+	/// deductions (empty if only search shows it). When the marks can be
+	/// followed to the contradiction without trials, `story` is that chain,
+	/// from the marks on; its steps name the facts from without the marks by
+	/// `outer_steps`, which are the steps of `steps` establishing them.
+	Contradiction { marks: Vec<Mark>, steps: Vec<Step>, story: Vec<Step>, difficulty: Difficulty },
 }
 
 /// Whether a mark disagrees with the solution.
@@ -348,13 +351,64 @@ pub fn contradiction(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> Contrad
 				i += 1;
 			}
 		}
+		// On the board as the player has it: their right marks are known.
+		let known: Vec<Mark> = marks.iter().copied().filter(|m| !set.contains(m) && !is_wrong(p, solution, m)).collect();
+		if let Some((story, steps)) = mark_story(p, &known, &set) {
+			return ContradictionOutcome::Contradiction { marks: set, steps, story, difficulty };
+		}
 		let (steps, _) = explain_refutation(p, &set, difficulty).expect("the set was refuted");
-		return ContradictionOutcome::Contradiction { marks: set, steps, difficulty };
+		return ContradictionOutcome::Contradiction { marks: set, steps, story: Vec::new(), difficulty };
 	}
 	// The solution is unique, so any wrong mark alone has no solution; the
 	// rules just cannot show it in a short chain.
 	let wrong = marks.iter().rev().find(|m| is_wrong(p, solution, m)).unwrap();
-	ContradictionOutcome::Contradiction { marks: vec![*wrong], steps: Vec::new(), difficulty: Difficulty::Search }
+	ContradictionOutcome::Contradiction { marks: vec![*wrong], steps: Vec::new(), story: Vec::new(), difficulty: Difficulty::Search }
+}
+
+/// The marks followed to a contradiction, as a person would: on the board
+/// with the `known` marks, all that follows; then the marks, each an
+/// assumption, and what follows from them up to the contradiction (without
+/// trials). Returns that chain (its steps name the facts from before the marks
+/// by `outer_steps`) and the chain explaining those facts.
+fn mark_story(p: &Puzzle, known: &[Mark], marks: &[Mark]) -> Option<(Vec<Step>, Vec<Step>)> {
+	let mut engine = Engine::explaining(p, known, Level::Connectivity);
+	if engine.contradiction().is_some() {
+		return None;
+	}
+	let trials = Trials::default();
+	let cp = engine.checkpoint();
+	let before = engine.num_reasons() as ReasonId;
+	let refuted = marks.iter().any(|m| {
+		let fact = match *m {
+			Mark::Edge { edge, kind } => Fact::edge(edge, kind),
+			Mark::Paint { cell, galaxy } => Fact::In(cell, galaxy),
+		};
+		!engine.assume(fact)
+	});
+	if !refuted {
+		engine.undo(cp);
+		return None;
+	}
+	let mut chain = Chain::new(&engine, &trials, Some(before));
+	chain.conflict();
+	let outer_facts = chain.outer.clone();
+	let mut story = chain.steps;
+	// The facts from before the marks, explained; the story names them by
+	// their steps there.
+	let mut outer = Chain::new(&engine, &trials, None);
+	for &f in &outer_facts {
+		outer.fact(f);
+	}
+	let here: Vec<Option<usize>> = outer_facts.iter().map(|f| outer.step_of.get(f).copied()).collect();
+	for s in &mut story {
+		let mut named: Vec<usize> = s.outer_steps.iter().filter_map(|&i| here.get(i).copied().flatten()).collect();
+		named.sort_unstable();
+		named.dedup();
+		s.outer_steps = named;
+	}
+	let steps = outer.steps;
+	engine.undo(cp);
+	Some((story, steps))
 }
 
 /// If the rules up to `difficulty` refute `marks`, the indices of the marks
@@ -1098,9 +1152,12 @@ mod tests {
 		let wrong = Mark::Edge { edge: p.edge_between(0, 1).unwrap(), kind: MarkKind::NoWall };
 		let right = Mark::Edge { edge: p.edge_between(0, 5).unwrap(), kind: MarkKind::NoWall };
 		match contradiction(&p, &s, &[right, wrong]) {
-			ContradictionOutcome::Contradiction { marks, steps, .. } => {
+			ContradictionOutcome::Contradiction { marks, steps, story, .. } => {
 				assert_eq!(marks, [wrong]);
-				assert_eq!(steps.last().unwrap().kind, StepKind::Contradiction);
+				// Told from the mark on, to the contradiction.
+				let chain = if story.is_empty() { &steps } else { &story };
+				assert_eq!(chain.last().unwrap().kind, StepKind::Contradiction);
+				assert!(story.is_empty() || story[0].kind == StepKind::Rule(Rule::Assumption));
 			}
 			ContradictionOutcome::Consistent => panic!("missed the contradiction"),
 		}
@@ -1180,3 +1237,58 @@ mod screenshot12 {
 	}
 }
 
+
+#[cfg(test)]
+mod screenshot1213 {
+	use super::*;
+	use crate::search;
+
+	pub fn position() -> (Puzzle, Solution, Vec<Mark>) {
+		let centers = vec![
+			(1, 3), (2, 8), (1, 16), (4, 1), (4, 21), (7, 10), (7, 14), (8, 4), (8, 19), (10, 6), (10, 15), (11, 20), (12, 11),
+			(13, 1), (13, 16), (15, 20), (16, 9), (19, 9), (19, 19), (22, 18), (23, 6), (23, 21), (24, 17),
+		];
+		let p = Puzzle::new(12, 13, centers).unwrap();
+		let s = search::solve(&p, &[], 1).solutions.remove(0);
+		let above = [(2, 1), (2, 2), (2, 8), (3, 0), (3, 7), (4, 9), (5, 7), (5, 10), (6, 8), (7, 10), (8, 4), (8, 5), (8, 8),
+			(9, 4), (9, 5), (9, 9), (9, 10), (11, 3), (11, 4), (11, 5), (11, 9), (11, 10), (11, 11), (12, 8), (12, 9)];
+		let left = [(2, 2), (6, 2), (7, 2), (3, 7), (4, 7), (3, 8), (4, 8), (6, 8), (7, 8), (12, 8), (6, 9), (7, 9), (11, 9), (2, 10), (11, 10), (12, 10)];
+		let mut marks: Vec<Mark> = Vec::new();
+		for (r, c) in above {
+			marks.push(Mark::Edge { edge: p.edge_between(p.cell(r - 1, c), p.cell(r, c)).unwrap(), kind: MarkKind::Wall });
+		}
+		for (r, c) in left {
+			marks.push(Mark::Edge { edge: p.edge_between(p.cell(r, c - 1), p.cell(r, c)).unwrap(), kind: MarkKind::Wall });
+		}
+		// Painted areas, each in the galaxy of the center they hold.
+		type Area<'a> = (&'a [(usize, usize)], (usize, usize));
+		let areas: [Area; 3] = [
+			(&[(2, 7), (5, 7), (5, 8), (8, 8)], (10, 15)),
+			(&[(7, 10), (7, 11), (8, 9), (8, 10)], (15, 20)),
+			(&[(3, 7), (4, 7)], (7, 14)),
+		];
+		for (area, center) in areas {
+			let k = p.centers.iter().position(|&c| c == center).unwrap();
+			for &(r, c) in area {
+				marks.push(Mark::Paint { cell: p.cell(r, c), galaxy: k });
+			}
+		}
+		(p, s, marks)
+	}
+
+	/// A wrong paint on a 12x13 board from a player's screenshot: the
+	/// contradiction is told from that mark on, with the right marks known.
+	#[test]
+	fn contradiction_is_told_from_the_mark() {
+		let (p, s, marks) = position();
+		let ContradictionOutcome::Contradiction { marks: set, story, steps, .. } = contradiction(&p, &s, &marks) else { panic!("none") };
+		let wrong = Mark::Paint { cell: p.cell(8, 9), galaxy: 15 };
+		assert_eq!(set, [wrong]);
+		assert_eq!(story[0].kind, StepKind::Rule(Rule::Assumption));
+		assert_eq!(story[0].cells, [p.cell(8, 9)]);
+		assert_eq!(story.last().unwrap().kind, StepKind::Contradiction);
+		assert!(story.len() <= 30, "{} steps", story.len());
+		// Facts from before the mark are steps of the outer chain.
+		assert!(story.iter().flat_map(|s| &s.outer_steps).all(|&j| j < steps.len()));
+	}
+}

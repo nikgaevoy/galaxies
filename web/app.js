@@ -659,9 +659,11 @@ function beatsOf(list) {
 }
 
 /** Opens a trial's chain (with the chain around it) as a story, beat by
- * beat. */
-function story(list, parent) {
-	return { list, parent, idx: 0, story: true, beats: beatsOf(list) };
+ * beat; with `fromMarks`, a contradiction's chain from the player's marks,
+ * whose assumptions are those marks. */
+function story(list, parent, fromMarks) {
+	if (fromMarks) list = list.map((s) => (s.kind === "rule" && s.rule === "assumption" ? { ...s, mark: true } : s));
+	return { list, parent, idx: 0, story: true, beats: beatsOf(list), fromMarks: !!fromMarks };
 }
 
 function badge(i) {
@@ -1196,6 +1198,7 @@ function stepText(s) {
 		case "rule":
 			if (s.rule === "trial" && s.edges.length) return t(s.positive ? "r_trial_nowall" : "r_trial_wall");
 			if (s.rule === "trial") return t(s.positive ? "r_trial_in" : "r_trial");
+			if (s.rule === "assumption" && s.mark) return t(s.edges.length ? (s.positive ? "r_mark_nowall" : "r_mark_wall") : "r_mark_paint");
 			if (s.rule === "assumption" && s.edges.length) return t(s.positive ? "r_assumption_nowall" : "r_assumption_wall");
 			if (s.rule === "articulation" && s.cells.length > 1) return t("r_articulation_many");
 			if (s.rule === "nowall" && !s.premise_cells.length) return t("r_nowall_geom");
@@ -1230,7 +1233,7 @@ function stepsNav(o) {
 	if (top.story) {
 		// A trial, told beat by beat from the assumption to the contradiction.
 		html += `<p class="muted">${esc(t("story_step", { i: top.idx + 1, n: top.beats.length }))}</p>`;
-		if (top.idx === 0 && list[list.length - 1].kind === "contradiction") html += `<p class="muted">${esc(t("story_goal"))}</p>`;
+		if (top.idx === 0 && list[list.length - 1].kind === "contradiction") html += `<p class="muted">${esc(t(top.fromMarks ? "story_goal_marks" : "story_goal"))}</p>`;
 		// The steps that lead to the main one in this beat (for an edge
 		// assumed open, its text says it all).
 		if (folded.length && !opened) {
@@ -1413,7 +1416,9 @@ function onContra() {
 			renderOverlay();
 			return setPanel(() => `<p>${esc(t("contra_none"))}</p>`);
 		}
-		S.overlay = { type: "contra", marks: r.marks, paints: r.paints, nav: explanation(r.steps), difficulty: r.difficulty };
+		// Told from the marks on, as a story, when it can be.
+		const nav = r.story && r.story.length ? [story(r.story, r.steps, true)] : explanation(r.steps);
+		S.overlay = { type: "contra", marks: r.marks, paints: r.paints, nav, difficulty: r.difficulty };
 		renderOverlay();
 		setPanel(() => {
 			const o = S.overlay;

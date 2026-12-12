@@ -132,6 +132,12 @@ async function run(browser, name, contextOptions, scale) {
 	await page.waitForFunction(() => S.overlay && S.overlay.type === "contra", null, { timeout: 10000 });
 	const contra = await page.evaluate(() => S.overlay.marks.map(([e]) => e));
 	check(contra.length >= 1 && contra.includes(await page.evaluate(() => 0) + wrongEdge), `${name}: contradiction includes the wrong mark (${contra})`);
+	// Told from the marks on: the first beat is the player's mark.
+	const contraStory = await page.evaluate(() => {
+		const top = S.overlay.nav[S.overlay.nav.length - 1];
+		return { story: !!top.story, first: top.story ? top.beats[0].steps.some((j) => top.list[j].mark) : false, text: $("panel").innerText };
+	});
+	check(contraStory.story && contraStory.first && /(Ваша отметка|Your mark)/.test(contraStory.text), `${name}: the contradiction is told from the player's mark on`);
 	await page.screenshot({ path: `${out}/${name}-contra.png` });
 
 	// Hint with errors says so.
