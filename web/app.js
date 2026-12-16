@@ -302,6 +302,9 @@ function buildBoard() {
 		centers += `<circle class="center" cx="${x}" cy="${y}" r="${CS * 0.17}"/>`;
 	});
 	svg.innerHTML =
+		// Cells a step follows from: hatched, unlike its conclusion (filled).
+		`<defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
+		`<rect width="3" height="7" style="fill:var(--accent);opacity:.6"/></pattern></defs>` +
 		`<g id="g-fill">${cells}</g><g id="g-quest"></g><path class="grid" d="${grid}"/><g id="g-over-cells"></g>` +
 		`<g id="g-marks"></g><rect class="border" x="${PAD}" y="${PAD}" width="${w * CS}" height="${h * CS}"/>` +
 		`<g id="g-over-edges"></g><g id="g-hover"></g><g id="g-centers">${centers}</g><g id="g-brush"></g><g id="g-rings"></g>`;
@@ -510,6 +513,13 @@ function cellRect(c, color) {
 	return `<rect x="${PAD + cc * CS}" y="${PAD + r * CS}" width="${CS}" height="${CS}" style="fill:${color}"/>`;
 }
 
+/** A cell concluded: filled and framed in blue (seen on any galaxy color). */
+function conclusionCell(c) {
+	const [r, cc] = cellRC(c);
+	return cellRect(c, css("--concl")) +
+		`<rect x="${PAD + cc * CS + 1.5}" y="${PAD + r * CS + 1.5}" width="${CS - 3}" height="${CS - 3}" style="fill:none;stroke:${css("--accent")};stroke-width:3"/>`;
+}
+
 function cellOutline(c, color) {
 	const [r, cc] = cellRC(c);
 	return `<rect x="${PAD + cc * CS + 3}" y="${PAD + r * CS + 3}" width="${CS - 6}" height="${CS - 6}" style="fill:none;stroke:${color};stroke-width:4"/>`;
@@ -540,7 +550,9 @@ function renderOverlay() {
 	if (o && o.type === "hint") {
 		const h = o.hint;
 		if (o.level === 1) for (const c of h.area) cells += cellRect(c, css("--hint-area"));
-		if (o.level >= 2) {
+		// The fact itself; once explained, the step shown has its own marks
+		// (at first the same fact), and only one center is highlighted.
+		if (o.level === 2 || (o.level >= 3 && !o.nav.length)) {
 			const tg = h.target;
 			if (tg.type === "wall") edges += edgeMark(tg.edge, css("--hint-edge"), true);
 			else {
@@ -582,6 +594,27 @@ function current(o) {
 	const premises = [...inner.map((j) => ({ list: top.list, j })), ...outer.map((j) => ({ list: top.parent, j, outer: true }))];
 	const folded = beat.steps.filter((j) => j !== beat.main && !beat.also.includes(j));
 	return { list: top.list, step: top.list[beat.main], folded, also: beat.also, premises, open: beat.open };
+}
+
+/** The facts listed with numbers for the step shown, the same numbers as on
+ * their cells: in a story, the steps told along with the main one first
+ * (`told`); then the facts it follows from (`main`), and the exclusions seen
+ * at a glance (`glance`) once shown. */
+function numberedFacts(o) {
+	const { list, folded, premises, open } = current(o);
+	const { main, glance } = splitPremises(premises);
+	const top = o.nav[o.nav.length - 1];
+	const told = top.story && open === undefined ? folded.map((j) => ({ list, j })) : [];
+	return { numbered: [...told, ...main, ...(o.showGlance ? glance : [])], told, main, glance };
+}
+
+/** A dashed line from cell `c` through galaxy `k`'s center to its mirror. */
+function axisLine(c, k) {
+	const m = mirrorCell(c, k);
+	if (m < 0) return "";
+	const [r, cc] = cellRC(c);
+	const [mr, mc] = cellRC(m);
+	return `<line class="symline" x1="${PAD + (cc + 0.5) * CS}" y1="${PAD + (r + 0.5) * CS}" x2="${PAD + (mc + 0.5) * CS}" y2="${PAD + (mr + 0.5) * CS}" style="stroke:${galaxyColor(k)}"/>`;
 }
 
 /** A trial's chain in beats, the way a person would tell it: an exclusion
@@ -716,11 +749,18 @@ function stepOverlay(o, cells, edges, rings) {
 		for (const j of [...folded, ...also]) {
 			const f = list[j];
 			if (f.edges.length) for (const e of f.edges) edges += edgeMark(e, css("--accent"), false, 7);
-			else for (const c of f.cells) cells += cellRect(c, css("--concl"));
+			else for (const c of f.cells) cells += conclusionCell(c);
 		}
 	}
 	const conflict = s.kind === "contradiction";
-	for (const c of s.premise_cells) cells += cellRect(c, css("--premise"));
+	for (const c of s.premise_cells) cells += cellRect(c, "url(#hatch)");
+	if (s.kind === "rule" && ["symmetry", "mirror_in", "cutoff"].includes(s.rule) && s.galaxy !== null && s.galaxy !== undefined) {
+		// The line through the center from each cell to its mirror.
+		for (const c of s.cells) {
+			const m = mirrorCell(c, s.galaxy);
+			if (!(s.cells.includes(m) && m < c)) edges += axisLine(c, s.galaxy);
+		}
+	}
 	if (s.kind === "rule" && s.rule === "cutoff" && s.taken) {
 		// What the galaxy would take, dashed in its color, and the cell it
 		// would cut off, in red (with the center of its galaxy, if known).
@@ -729,10 +769,10 @@ function stepOverlay(o, cells, edges, rings) {
 			const [r, cc] = cellRC(c);
 			cells += `<rect x="${PAD + cc * CS + 3}" y="${PAD + r * CS + 3}" width="${CS - 6}" height="${CS - 6}" style="fill:${color};fill-opacity:.35;stroke:${color};stroke-width:3;stroke-dasharray:5 4"/>`;
 		}
-		// The cell cut off: outlined in red and crossed out.
+		// The cell cut off: outlined in red and crossed out, over the rest.
 		const [r, cc] = cellRC(s.cut);
 		const [x0, y0, x1, y1] = [PAD + cc * CS + CS * 0.25, PAD + r * CS + CS * 0.25, PAD + cc * CS + CS * 0.75, PAD + r * CS + CS * 0.75];
-		cells += cellOutline(s.cut, css("--tail")) +
+		rings += cellOutline(s.cut, css("--tail")) +
 			`<path d="M${x0} ${y0}L${x1} ${y1}M${x1} ${y0}L${x0} ${y1}" style="stroke:${css("--tail")};stroke-width:5;stroke-linecap:round"/>`;
 		if (s.cut_galaxy !== null && s.cut_galaxy !== undefined) {
 			const [x, y] = centerXY(s.cut_galaxy);
@@ -740,7 +780,7 @@ function stepOverlay(o, cells, edges, rings) {
 		}
 	}
 	if (!s.edges.length || conflict) {
-		for (const c of s.cells) cells += cellRect(c, conflict ? "rgba(224,49,49,.45)" : css("--concl"));
+		for (const c of s.cells) cells += conflict ? cellRect(c, "rgba(224,49,49,.45)") : conclusionCell(c);
 	}
 	for (const e of s.premise_edges) edges += edgeMark(e, css("--accent"), true, 5);
 	for (const e of s.edges) edges += edgeMark(e, conflict ? css("--tail") : css("--accent"), false, 7);
@@ -751,34 +791,40 @@ function stepOverlay(o, cells, edges, rings) {
 		rings += `<circle class="ring" cx="${x}" cy="${y}" r="${CS * 0.34}"/>`;
 		rings += `<circle cx="${x}" cy="${y}" r="${CS * 0.26}" style="fill:none;stroke:${galaxyColor(s.galaxy)};stroke-width:4"/>`;
 	}
-	// The galaxies of the facts this step follows from, in their colors
-	// (not of the exclusions seen at a glance).
-	const { main } = splitPremises(premises);
+	// The facts this step follows from: their cells hatched (not the step's
+	// own conclusion, which is filled), their galaxies ringed in their
+	// colors; the facts listed with numbers carry them on each of their cells.
+	const { numbered } = numberedFacts(o);
+	const own = new Set(s.edges.length ? [] : s.cells);
+	for (const e of premises) for (const c of (e.list[e.j] || { cells: [] }).cells) if (!own.has(c)) cells += cellRect(c, "url(#hatch)");
 	const ringed = new Set([s.galaxy]);
-	for (const e of main) {
-		const k = e.list[e.j] && e.list[e.j].galaxy;
-		if (k === null || k === undefined || ringed.has(k)) continue;
-		ringed.add(k);
-		const [x, y] = centerXY(k);
-		rings += `<circle cx="${x}" cy="${y}" r="${CS * 0.27}" style="fill:none;stroke:${galaxyColor(k)};stroke-width:4"/>`;
-	}
-	// Number the facts this step follows from at their cells (one number per
-	// cell); exclusions seen at a glance are only shaded.
-	for (const e of premises) if (e.list[e.j] && isGlance(e.list[e.j])) for (const c of e.list[e.j].cells) cells += cellRect(c, css("--premise"));
-	const numbered = new Set();
-	main.forEach((e, i) => {
+	const numbers = new Map();
+	numbered.forEach((e, i) => {
 		const p = e.list[e.j];
-		if (!p || !p.cells.length) return;
-		for (const c of p.cells) cells += cellRect(c, css("--premise"));
-		if (numbered.has(p.cells[0])) return;
-		numbered.add(p.cells[0]);
-		const [r, cc] = cellRC(p.cells[0]);
-		const x = PAD + (cc + 0.5) * CS;
-		const y = PAD + (r + 0.5) * CS;
-		rings += `<circle cx="${x}" cy="${y}" r="${CS * 0.22}" style="fill:#fff;stroke:${css("--accent")};stroke-width:2"/>` +
-			`<text x="${x}" y="${y + CS * 0.09}" text-anchor="middle" style="font:bold ${CS * 0.26}px sans-serif;fill:${css("--accent")}">${i + 1}</text>`;
+		if (!p) return;
+		const k = p.galaxy;
+		if (k !== null && k !== undefined && !ringed.has(k)) {
+			ringed.add(k);
+			const [x, y] = centerXY(k);
+			rings += `<circle cx="${x}" cy="${y}" r="${CS * 0.27}" style="fill:none;stroke:${galaxyColor(k)};stroke-width:4"/>`;
+		}
+		for (const c of p.cells) numbers.set(c, [...(numbers.get(c) || []), i + 1]);
 	});
+	for (const [c, nums] of numbers) rings += cellNumbers(c, nums);
 	return { cells, edges, rings };
+}
+
+/** The numbers of the listed facts about a cell, in its top left corner
+ * (clear of centers and of what is drawn in the middle). */
+function cellNumbers(c, nums) {
+	const label = nums.length > 3 ? nums.slice(0, 3).join(",") + "…" : nums.join(",");
+	const [r, cc] = cellRC(c);
+	const h = CS * 0.36;
+	const w = Math.max(h, CS * 0.13 * label.length + CS * 0.16);
+	const x = PAD + cc * CS + 2;
+	const y = PAD + r * CS + 2;
+	return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" style="fill:#fff;stroke:${css("--accent")};stroke-width:1.5"/>` +
+		`<text x="${x + w / 2}" y="${y + h * 0.74}" text-anchor="middle" style="font:bold ${CS * 0.25}px sans-serif;fill:${css("--accent")}">${label}</text>`;
 }
 
 // ---------------------------------------------------------------- input
@@ -1251,10 +1297,50 @@ function stepText(s) {
 	}
 }
 
-function legend() {
-	const sw = (c) => `<span class="swatch" style="background:${c}"></span>`;
-	const lab = S.lang === "ru" ? ["вывод", "из чего следует", "ваши отметки", "центр"] : ["conclusion", "follows from", "your marks", "center"];
-	return `<p class="muted">${sw(css("--concl"))}${lab[0]} &nbsp;${sw(css("--premise"))}${lab[1]} &nbsp;${sw(css("--used-mark"))}${lab[2]} &nbsp;${sw(css("--accent"))}${lab[3]}</p>`;
+/** A translated text with HTML put in for its placeholders. */
+function tHtml(key, html) {
+	let s = esc(t(key));
+	for (const [k, v] of Object.entries(html)) s = s.replaceAll("{" + k + "}", v);
+	return s;
+}
+
+/** A step as a fact in a list: its cells by number `i` (shown on them on
+ * the board), its galaxy by color, and briefly what it rests on. */
+function factHtml(s, i) {
+	if (s.kind === "contradiction") return esc(stepText(s));
+	const many = s.edges.length ? false : s.cells.length > 1;
+	const key = s.edges.length ? (s.positive ? "f_nowall" : "f_wall") : (s.positive ? "f_in" : "f_out") + (many ? "_many" : "_one");
+	let why;
+	if (s.kind === "only") why = s.premise_steps.length ? "only" : "only_geom";
+	else if (s.rule === "assumption") why = s.mark ? "mark" : "assumption";
+	else if (s.rule === "symmetry" && isOtherCenterCell(s.premise_cells[0], s.galaxy)) why = "symmetry_center";
+	else if (s.rule === "articulation" && many) why = "articulation_many";
+	else if (s.rule === "nowall" && !s.premise_cells.length) why = "nowall_geom";
+	else why = s.rule;
+	return `${tHtml(key, { n: badge(i), g: galaxySwatch(s.galaxy) })} <span class="muted">(${esc(t("rs_" + why))})</span>.`;
+}
+
+/** What the marks on the board mean, for the step shown. */
+function legend(o, s) {
+	const sw = (cls, style) => `<span class="swatch ${cls}"${style ? ` style="${style}"` : ""}></span>`;
+	const items = [
+		[sw("concl", `background:${css("--concl")}`), "lg_concl"],
+		[sw("hatch"), "lg_premise"],
+		[sw("", `background:${css("--used-mark")}`), "lg_marks"],
+		[sw("ring"), "lg_center"],
+	];
+	const top = o && o.nav[o.nav.length - 1];
+	const rule = s && s.kind === "rule" ? s.rule : "";
+	const others = o && o.nav && o.nav.length ? numberedFacts(o).numbered.some((e) => {
+		const k = e.list[e.j] && e.list[e.j].galaxy;
+		return k !== null && k !== undefined && k !== s.galaxy;
+	}) : false;
+	if (others) items.push([sw("ring other"), "lg_rings"]);
+	if (["symmetry", "mirror_in", "cutoff"].includes(rule)) items.push([sw("axis"), "lg_axis"]);
+	if (rule === "cutoff" || (top && top.story && top.idx > 0)) items.push([sw("dashed"), "lg_imagined"]);
+	if (rule === "cutoff") items.push([sw("cross"), "lg_cut"]);
+	if (top && top.story && top.idx < top.beats.length - 1 && top.list[top.list.length - 1].kind === "contradiction") items.push([sw("goal"), "lg_goal"]);
+	return `<p class="muted legend">${items.map(([s, k]) => `<span>${s}${esc(t(k))}</span>`).join(" ")}</p>`;
 }
 
 /** A small square in a galaxy's color, naming the galaxy in texts. */
@@ -1264,6 +1350,7 @@ function galaxySwatch(k) {
 
 function stepsNav(o) {
 	const { list, step, folded, premises, open } = current(o);
+	const { told, main, glance } = numberedFacts(o);
 	const top = o.nav[o.nav.length - 1];
 	let html = "";
 	const opened = open !== undefined;
@@ -1273,9 +1360,7 @@ function stepsNav(o) {
 		if (top.idx === 0 && list[list.length - 1].kind === "contradiction") html += `<p class="muted">${esc(t(top.fromMarks ? "story_goal_marks" : "story_goal"))}</p>`;
 		// The steps that lead to the main one in this beat (for an edge
 		// assumed open, its text says it all).
-		if (folded.length && !opened) {
-			html += `<ul class="beat">${folded.map((j) => `<li>${galaxySwatch(list[j].galaxy)}${esc(stepText(list[j]))}</li>`).join("")}</ul>`;
-		}
+		if (told.length) html += `<ul class="beat">${told.map((e, i) => `<li>${factHtml(e.list[e.j], i)}</li>`).join("")}</ul>`;
 	}
 	if (opened) html += `<p>${esc(stepText(step))}</p><p>⇒ ${galaxySwatch(open)}${esc(t("story_open"))}</p>`;
 	else html += `<p>${top.story && folded.length ? "⇒ " : ""}${galaxySwatch(step.galaxy)}${esc(stepText(step))}</p>`;
@@ -1284,21 +1369,20 @@ function stepsNav(o) {
 			`<button data-act="next" class="primary"${top.idx + 1 < top.beats.length ? "" : " disabled"}>${esc(t("story_next"))} ▶</button></p>`;
 	}
 	if (premises.length) {
-		// Exclusions seen at a glance go in one line, unnumbered.
-		const { main, glance } = splitPremises(premises);
+		// Each fact as a statement, its cells by the number they carry on the
+		// board, its galaxy by its color; how it follows behind "why?".
+		// Exclusions seen at a glance go in one line until shown.
 		html += `<p class="muted">${esc(t("follows_from"))}</p><ol class="premises">`;
 		const shown = o.showAll ? main.length : 5;
 		main.slice(0, shown).forEach((e, i) => {
-			const p = e.list[e.j];
-			html += `<li>${badge(i)} ${galaxySwatch(p.galaxy)}${esc(stepText(p))} ${whyButton(e)}</li>`;
+			html += `<li>${factHtml(e.list[e.j], told.length + i)} ${whyButton(e)}</li>`;
 		});
 		if (glance.length && !o.showGlance) {
 			html += `<li class="glance">${esc(t("glance", { n: glance.length }))} <button data-act="glance">${esc(t("glance_show"))}</button></li>`;
 		} else {
-			for (const e of glance) {
-				const p = e.list[e.j];
-				html += `<li class="glance">${galaxySwatch(p.galaxy)}${esc(stepText(p))} ${whyButton(e)}</li>`;
-			}
+			glance.forEach((e, i) => {
+				html += `<li class="glance">${factHtml(e.list[e.j], told.length + main.length + i)} ${whyButton(e)}</li>`;
+			});
 		}
 		html += "</ol>";
 		if (main.length > shown) {
@@ -1314,7 +1398,7 @@ function stepsNav(o) {
 		if (j >= 0) html += `<p><button data-act="story" data-step="${j}">${esc(t("show_trial"))}</button></p>`;
 	}
 	if (o.nav.length > 1) html += `<p><button data-act="back">◀ ${esc(t("back"))}</button></p>`;
-	return html + legend();
+	return html + legend(o, step);
 }
 
 $("panel").addEventListener("click", (ev) => {
@@ -1401,7 +1485,8 @@ function hintPanel() {
 	if (o.level === 1) {
 		html += `<p>${esc(t("hint_area"))}</p><p><button data-act="hint-next">${esc(t("hint_what"))}</button></p>`;
 	} else {
-		html += `<p><b>${esc(t(h.target.type === "wall" ? "hint_wall" : "hint_paint"))}</b></p>`;
+		// The fact, while its cell or edge is the one marked on the board.
+		if (o.level === 2 || o.nav.length <= 1) html += `<p><b>${esc(t(h.target.type === "wall" ? "hint_wall" : "hint_paint"))}</b></p>`;
 		if (o.level === 2) {
 			html += `<p><button data-act="hint-next">${esc(t("hint_why"))}</button> <button data-act="hint-apply">${esc(t("hint_apply"))}</button></p>`;
 		} else {

@@ -268,17 +268,27 @@ async function run(browser, name, contextOptions, scale) {
 		const list = o.nav[0].list;
 		const j = list.findIndex((s) => s.rule === "cutoff");
 		if (j < 0) return null;
+		// The facts the hint follows from (exclusions seen at a glance shown
+		// too), each by its number, the same on the board.
+		o.showGlance = true;
+		renderOverlay();
+		refreshPanel();
+		const numbers = [...document.querySelectorAll("#panel ol.premises .badge")].map((b) => b.textContent);
+		const onBoard = [...document.querySelectorAll("#g-rings text")].map((x) => x.textContent);
 		o.nav.push({ list, idx: j });
 		renderOverlay();
 		refreshPanel();
 		return {
+			numbers,
+			onBoard,
 			text: document.querySelector("#panel").innerText,
 			taken: list[j].taken.length,
 			imagined: document.querySelectorAll("#g-over-cells rect[style*='dasharray']").length,
-			cut: document.querySelectorAll(`#g-over-cells rect[style*='${css("--tail")}']`).length,
+			cut: document.querySelectorAll(`#g-rings rect[style*='${css("--tail")}']`).length,
 		};
 	});
-	check(cut && /(рамке|outlined in red)/.test(cut.text) && cut.imagined === cut.taken && cut.cut === 1, `${name}: the cut-off is told and drawn (${JSON.stringify(cut && { taken: cut.taken, imagined: cut.imagined, cut: cut.cut })})`);
+	check(cut && /(красным крестом|red cross)/.test(cut.text) && cut.imagined === cut.taken && cut.cut === 1, `${name}: the cut-off is told and drawn (${JSON.stringify(cut && { taken: cut.taken, imagined: cut.imagined, cut: cut.cut })})`);
+	check(cut && cut.numbers.length > 0 && cut.numbers.every((n) => cut.onBoard.some((b) => b.split(",").includes(n))), `${name}: each fact listed has its number on the board (${JSON.stringify(cut && [cut.numbers, cut.onBoard])})`);
 	await page.screenshot({ path: `${out}/${name}-cutoff.png` });
 	await page.evaluate(() => { S.overlay = null; renderOverlay(); });
 

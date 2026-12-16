@@ -313,6 +313,52 @@ button.primary {
 	margin-right: 3px;
 }
 
+/* The legend's marks, as drawn on the board. */
+.swatch.hatch {
+	background: repeating-linear-gradient(45deg, var(--accent) 0 2px, transparent 2px 5px);
+}
+
+.swatch.concl {
+	border: 2px solid var(--accent);
+}
+
+.swatch.ring {
+	border-radius: 50%;
+	border: 3px solid var(--accent);
+}
+
+.swatch.ring.other {
+	border-color: var(--muted);
+}
+
+.swatch.axis {
+	width: 16px;
+	height: 0;
+	border-radius: 0;
+	border-top: 2px dashed var(--fg);
+	vertical-align: 3px;
+}
+
+.swatch.dashed {
+	border: 2px dashed var(--fg);
+}
+
+.swatch.goal {
+	border: 2px solid var(--tail);
+}
+
+.swatch.cross {
+	border: 2px solid var(--tail);
+	background:
+		linear-gradient(45deg, transparent 40%, var(--tail) 40% 60%, transparent 60%),
+		linear-gradient(-45deg, transparent 40%, var(--tail) 40% 60%, transparent 60%);
+}
+
+#panel .legend span {
+	white-space: nowrap;
+	margin-right: 8px;
+}
+
 dialog {
 	border: 1px solid var(--border);
 	border-radius: 12px;
@@ -485,6 +531,7 @@ dialog .wh {
 	line-height: 18px;
 	border-radius: 10px;
 	border: 2px solid var(--accent);
+	background: #fff;
 	color: var(--accent);
 	font-size: 12px;
 	font-weight: bold;
