@@ -37,7 +37,7 @@ const TEXTS = {
 			"<li>Кисть: повторное касание стирает цвет; «симметрично» красит заодно и симметричную клетку; «?» помечает клетку, с которой хочется разобраться, — подсказка начнёт с неё. «Отразить стены» достраивает стены, симметричные стенам вокруг клеток выбранного цвета, «Обвести» обводит эти клетки стеной.</li>" +
 			"<li><b>Отразить всё</b> ставит очевидные стены: между клетками разных центров и симметричные уже поставленным.</li>" +
 			"<li><b>Хвост ошибок</b> подсвечивает первый неверный ход и все ходы после него. <b>Противоречие</b> показывает, какие ваши отметки не могут быть верны одновременно.</li>" +
-			"<li>Уровни: <b>лёгкий</b> — хватает простых правил; <b>средний</b> — нужно следить, чтобы галактики оставались цельными; <b>сложный</b> — иногда приходится пробовать варианты; <b>очень сложный</b> — пробовать приходится много. Число в скобках после уровня — сколько пробных предположений нужно этому пазлу.</li>" +
+			"<li>Уровни: <b>лёгкий</b> — хватает простых правил; <b>средний</b> — нужно следить, чтобы галактики оставались цельными; <b>продвинутый</b> — ещё и смотреть, не отрежет ли галактика кусок поля, если заберёт клетку; <b>сложный</b> — придётся попробовать вариант (на больших полях — в нескольких местах); <b>очень сложный</b> — пробовать приходится много. Число в скобках после уровня — сколько пробных предположений нужно этому пазлу.</li>" +
 			"<li>Клавиши: Ctrl+Z / Ctrl+Y — отмена и повтор; W, X, B, S — стена, крестик, кисть, оси; H — подсказка.</li></ul></details>",
 		new: "Новый",
 		new_game: "Новая игра",
@@ -69,6 +69,7 @@ const TEXTS = {
 		difficulty: "Уровень",
 		level_local: "Лёгкий",
 		level_connectivity: "Средний",
+		level_advanced: "Продвинутый",
 		level_trial: "Сложный",
 		level_search: "Очень сложный",
 		generate: "Создать",
@@ -91,10 +92,11 @@ const TEXTS = {
 		info: "{w}×{h} · {level}",
 		grade_easy: "Лёгкий",
 		grade_medium: "Средний",
+		grade_advanced: "Продвинутый",
 		grade_hard: "Сложный",
 		grade_very_hard: "Очень сложный",
 		difficulty_about:
-			"Уровень: {grade}. Лёгкий — хватает простых правил; средний — нужны рассуждения о связности; сложный — нужно несколько пробных предположений («если бы клетка была в этой галактике, вышло бы противоречие»); очень сложный — таких предположений нужно 8 и больше или не хватает даже их.",
+			"Уровень: {grade}. Лёгкий — хватает простых правил; средний — нужны рассуждения о связности; продвинутый — связность на шаг вперёд («если бы эта клетка была в галактике, то вместе с отражением и путём от центра она отрезала бы кусок поля»); сложный — нужно пробное предположение («если бы клетка была в этой галактике, вышло бы противоречие»): одно, на больших полях — меньше одного на 200 клеток; очень сложный — больше, или не хватает даже их.",
 		difficulty_trials: "Число пробных предположений для этого пазла: {n}.",
 		gen_missed: "Пазл уровня «{want}» за отведённое время найти не удалось — получился «{got}».",
 		not_unique: "Внимание: у этого пазла больше одного решения, подсказки опираются на одно из них.",
@@ -134,6 +136,7 @@ const TEXTS = {
 		contra_search: "Противоречие видно только при переборе вариантов, коротких выводов нет.",
 		level_name_local: "простыми правилами",
 		level_name_connectivity: "рассуждением о связности",
+		level_name_advanced: "связностью на шаг вперёд: что отрезала бы галактика, если бы забрала клетку",
 		level_name_trial: "пробным предположением",
 		level_name_search: "только перебором",
 		r_center: "Эта клетка касается центра — она в его галактике.",
@@ -144,6 +147,10 @@ const TEXTS = {
 		r_unreachable: "От отмеченного центра до этих клеток не дойти по клеткам его галактики — они не в ней.",
 		r_articulation: "Любой путь от отмеченного центра к уже известной клетке его галактики проходит через эту клетку — она тоже в галактике.",
 		r_articulation_many: "Любой путь от отмеченного центра к уже известной клетке его галактики проходит через эти клетки — они тоже в галактике.",
+		r_cutoff: "Если бы эта клетка и её отражение были в отмеченной галактике, в ней был бы и путь к ним от центра (пунктир). Тогда до клетки в красной рамке не дотянулась бы ни одна галактика. Значит, они не в этой галактике.",
+		r_cutoff_known: "Если бы эта клетка и её отражение были в отмеченной галактике, в ней был бы и путь к ним от центра (пунктир). Тогда клетка в красной рамке оказалась бы отрезана от центра своей галактики. Значит, они не в этой галактике.",
+		r_cutoff_pair: "Если бы эта клетка и её отражение были в отмеченной галактике, до клетки в красной рамке не дотянулась бы ни одна галактика. Значит, они не в ней.",
+		r_cutoff_pair_known: "Если бы эта клетка и её отражение были в отмеченной галактике, клетка в красной рамке оказалась бы отрезана от центра своей галактики. Значит, они не в ней.",
 		r_wall: "Стена отделяет эту клетку от клетки галактики отмеченного центра — эта клетка не в ней.",
 		r_nowall: "Крестик: клетки в одной галактике, а соседняя не может быть в галактике отмеченного центра.",
 		r_nowall_geom: "Крестик: клетки в одной галактике, а для соседней симметричная клетка выходит за край поля.",
@@ -202,7 +209,7 @@ const TEXTS = {
 			"<li>Brush: tap again to erase; “symmetric” also paints the mirror cell; “?” marks a cell you want to figure out, and hints start with it. “Mirror walls” adds the walls symmetric to those around the cells of the chosen color, “Outline” walls those cells in.</li>" +
 			"<li><b>Mirror all</b> places the obvious walls: between cells of different centers, and symmetric to walls already placed.</li>" +
 			"<li><b>Error tail</b> highlights the first wrong move and every move after it. <b>Contradiction</b> shows which of your marks cannot all be right.</li>" +
-			"<li>Levels: <b>easy</b>: simple rules suffice; <b>medium</b>: you need to keep galaxies in one piece; <b>hard</b>: sometimes you have to try options; <b>very hard</b>: you have to try a lot. The number in brackets after the level: how many trial assumptions this puzzle needs.</li>" +
+			"<li>Levels: <b>easy</b>: simple rules suffice; <b>medium</b>: you need to keep galaxies in one piece; <b>advanced</b>: also to see whether a galaxy taking a cell would cut part of the board off; <b>hard</b>: you have to try an option (on big boards, in a few places); <b>very hard</b>: you have to try a lot. The number in brackets after the level: how many trial assumptions this puzzle needs.</li>" +
 			"<li>Keys: Ctrl+Z / Ctrl+Y undo and redo; W, X, B, S: wall, cross, brush, mirror; H: hint.</li></ul></details>",
 		new: "New",
 		new_game: "New game",
@@ -234,6 +241,7 @@ const TEXTS = {
 		difficulty: "Level",
 		level_local: "Easy",
 		level_connectivity: "Medium",
+		level_advanced: "Advanced",
 		level_trial: "Hard",
 		level_search: "Very hard",
 		generate: "Create",
@@ -256,10 +264,11 @@ const TEXTS = {
 		info: "{w}×{h} · {level}",
 		grade_easy: "Easy",
 		grade_medium: "Medium",
+		grade_advanced: "Advanced",
 		grade_hard: "Hard",
 		grade_very_hard: "Very hard",
 		difficulty_about:
-			"Difficulty: {grade}. Easy: simple rules suffice; medium: reasoning about connectivity is needed; hard: a few trial assumptions are needed (“if this cell were in that galaxy, a contradiction would follow”); very hard: many such assumptions (8 or more), or even they are not enough.",
+			"Difficulty: {grade}. Easy: simple rules suffice; medium: reasoning about connectivity is needed; advanced: connectivity a step ahead (“if this cell were in that galaxy, then with its mirror and the way from the center it would cut part of the board off”); hard: a trial assumption is needed (“if this cell were in that galaxy, a contradiction would follow”): one, on big boards fewer than one per 200 cells; very hard: more, or even they are not enough.",
 		difficulty_trials: "This puzzle needs {n} trial assumptions.",
 		gen_missed: "No “{want}” puzzle was found in the time given; this one is “{got}”.",
 		not_unique: "Note: this puzzle has more than one solution; hints follow one of them.",
@@ -299,6 +308,7 @@ const TEXTS = {
 		contra_search: "The contradiction shows only when trying out cases; there is no short deduction.",
 		level_name_local: "simple rules",
 		level_name_connectivity: "reasoning about connectivity",
+		level_name_advanced: "connectivity a step ahead: what a galaxy taking a cell would cut off",
 		level_name_trial: "a trial assumption",
 		level_name_search: "search only",
 		r_center: "This cell touches the center, so it is in its galaxy.",
@@ -309,6 +319,10 @@ const TEXTS = {
 		r_unreachable: "These cells can't be reached from the highlighted center through cells of its galaxy, so they are not in it.",
 		r_articulation: "Every path from the highlighted center to a known cell of its galaxy goes through this cell, so it is in the galaxy too.",
 		r_articulation_many: "Every path from the highlighted center to a known cell of its galaxy goes through these cells, so they are in the galaxy too.",
+		r_cutoff: "If this cell and its mirror were in the highlighted galaxy, so would be the way to them from its center (dashed). Then no galaxy could reach the cell outlined in red. So they are not in this galaxy.",
+		r_cutoff_known: "If this cell and its mirror were in the highlighted galaxy, so would be the way to them from its center (dashed). Then the cell outlined in red would be cut off from the center of its galaxy. So they are not in this galaxy.",
+		r_cutoff_pair: "If this cell and its mirror were in the highlighted galaxy, no galaxy could reach the cell outlined in red. So they are not in it.",
+		r_cutoff_pair_known: "If this cell and its mirror were in the highlighted galaxy, the cell outlined in red would be cut off from the center of its galaxy. So they are not in it.",
 		r_wall: "A wall separates this cell from a cell of the highlighted center's galaxy, so this cell is not in it.",
 		r_nowall: "Cross: both cells are in one galaxy, and the neighbor can't be in the highlighted center's galaxy.",
 		r_nowall_geom: "Cross: both cells are in one galaxy, and for the neighbor the mirror cell is off the grid.",

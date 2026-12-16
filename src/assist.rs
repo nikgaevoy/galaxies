@@ -2,14 +2,15 @@
 //!
 //! Both work on the propagation engine started from the player's marks
 //! (walls, crosses and painted cells). Rules are applied in levels of
-//! increasing difficulty: local rules, then connectivity, then trials (assume
-//! a cell is in a galaxy, derive a contradiction). Explanations are chains of
-//! [`Step`]s.
+//! increasing difficulty: local rules, then connectivity, then cut-offs
+//! (imagine a galaxy taking a cell: does it cut a cell off?), then trials
+//! (assume a cell is in a galaxy, derive a contradiction). Explanations are
+//! chains of [`Step`]s.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-	engine::{self, Cell, Engine, Fact, Galaxy, Level, Mark, MarkKind, ONLY_WEIGHT, ReasonId, Rule, step_weight},
+	engine::{self, Cell, Cutoff, Engine, Fact, Galaxy, Level, Mark, MarkKind, ONLY_WEIGHT, ReasonId, Rule, step_weight},
 	puzzle::{Puzzle, Solution},
 };
 
@@ -18,9 +19,11 @@ use crate::{
 pub enum Difficulty {
 	Local = 1,
 	Connectivity = 2,
-	Trial = 3,
+	/// Cut-offs (see [`Rule::Cutoff`]).
+	Advanced = 3,
+	Trial = 4,
 	/// Not found by the rules; only the solution says so.
-	Search = 4,
+	Search = 5,
 }
 
 /// What a step concludes.
@@ -62,6 +65,8 @@ pub struct Step {
 	/// For a step inside a trial: the steps of the enclosing chain that
 	/// establish the facts it uses from outside the trial.
 	pub outer_steps: Vec<usize>,
+	/// For a cut-off: the cells imagined in the galaxy and the cell cut off.
+	pub cutoff: Option<Cutoff>,
 }
 
 /// What a hint tells.
@@ -151,11 +156,14 @@ pub fn hint_focused(p: &Puzzle, solution: &Solution, marks: &[Mark], focus: &[Ce
 	let open_cells: Vec<Cell> = (0..p.num_cells()).filter(|c| !painted.contains(c)).collect();
 	let mut engine = Engine::explaining(p, marks, Level::Local);
 	let mut trials = Trials::default();
-	for difficulty in [Difficulty::Local, Difficulty::Connectivity, Difficulty::Trial] {
+	for difficulty in [Difficulty::Local, Difficulty::Connectivity, Difficulty::Advanced, Difficulty::Trial] {
 		match difficulty {
 			Difficulty::Local => {}
 			Difficulty::Connectivity => {
 				engine.set_level(Level::Connectivity);
+			}
+			Difficulty::Advanced => {
+				engine.set_level(Level::Advanced);
 			}
 			_ => {
 				let found = trials.run_for_hint(&mut engine, !focus.is_empty(), |e, tr, bound| {
@@ -280,8 +288,12 @@ fn area(p: &Puzzle, cells: &[Cell]) -> Vec<Cell> {
 	(r0..=r1).flat_map(|r| (c0..=c1).map(move |c| p.cell(r, c))).collect()
 }
 
-/// Trials from which a puzzle counts as very hard.
-pub const VERY_HARD_TRIALS: usize = 8;
+/// Trials from which a puzzle of `cells` cells counts as very hard: two, or
+/// one per 200 cells on big grids, where trials are needed in more places.
+/// With cut-offs drawn between them, trials are few.
+pub fn very_hard_trials(cells: usize) -> usize {
+	(cells / 200).max(2)
+}
 
 /// How hard a puzzle is for a player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -290,18 +302,22 @@ pub enum Grade {
 	Easy,
 	/// Connectivity is needed.
 	Medium,
-	/// A few trials are needed.
+	/// Cut-offs are needed, no trials.
+	Advanced,
+	/// One trial is needed.
 	Hard,
-	/// Many trials, or more than trials.
+	/// Several trials, or more than trials.
 	VeryHard,
 }
 
-/// The grade of a puzzle rated `(difficulty, trials)` by [`rate_detail`].
-pub fn grade(difficulty: Difficulty, trials: usize) -> Grade {
+/// The grade of a puzzle of `cells` cells rated `(difficulty, trials)` by
+/// [`rate_detail`].
+pub fn grade(difficulty: Difficulty, trials: usize, cells: usize) -> Grade {
 	match difficulty {
 		Difficulty::Local => Grade::Easy,
 		Difficulty::Connectivity => Grade::Medium,
-		Difficulty::Trial if trials < VERY_HARD_TRIALS => Grade::Hard,
+		Difficulty::Advanced => Grade::Advanced,
+		Difficulty::Trial if trials < very_hard_trials(cells) => Grade::Hard,
 		_ => Grade::VeryHard,
 	}
 }
@@ -313,6 +329,13 @@ pub fn rate(p: &Puzzle) -> Difficulty {
 
 /// [`rate`] and the number of trials needed (0 below [`Difficulty::Trial`]).
 pub fn rate_detail(p: &Puzzle) -> (Difficulty, usize) {
+	rate_bounded(p, usize::MAX)
+}
+
+/// [`rate_detail`], counting at most `max_trials` trials: a puzzle needing
+/// more is rated `(Difficulty::Trial, max_trials)`, without looking further.
+/// Enough to tell grades apart (see [`very_hard_trials`]), and quicker.
+pub fn rate_bounded(p: &Puzzle, max_trials: usize) -> (Difficulty, usize) {
 	let mut engine = Engine::new(p, &[], Level::Local);
 	if engine.solved() {
 		return (Difficulty::Local, 0);
@@ -321,10 +344,14 @@ pub fn rate_detail(p: &Puzzle) -> (Difficulty, usize) {
 	if engine.solved() {
 		return (Difficulty::Connectivity, 0);
 	}
+	engine.set_level(Level::Advanced);
+	if engine.solved() {
+		return (Difficulty::Advanced, 0);
+	}
 	let mut trials = Trials::default();
-	let solved = engine.contradiction().is_none() && trials.run(&mut engine, |e, _| e.solved());
+	let done = engine.contradiction().is_none() && trials.run(&mut engine, |e, t| e.solved() || t.inner.len() >= max_trials);
 	let count = trials.inner.len();
-	if solved { (Difficulty::Trial, count) } else { (Difficulty::Search, count) }
+	if done { (Difficulty::Trial, count) } else { (Difficulty::Search, count) }
 }
 
 /// Finds a contradiction in the marks: a minimal set of marks that cannot
@@ -335,7 +362,7 @@ pub fn contradiction(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> Contrad
 	}
 	// Try the rules by level; the first level that finds a contradiction is
 	// used to shrink the set of marks.
-	for difficulty in [Difficulty::Connectivity, Difficulty::Trial] {
+	for difficulty in [Difficulty::Connectivity, Difficulty::Advanced, Difficulty::Trial] {
 		let Some(used) = refute(p, marks, difficulty) else {
 			continue;
 		};
@@ -353,7 +380,7 @@ pub fn contradiction(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> Contrad
 		}
 		// On the board as the player has it: their right marks are known.
 		let known: Vec<Mark> = marks.iter().copied().filter(|m| !set.contains(m) && !is_wrong(p, solution, m)).collect();
-		if let Some((story, steps)) = mark_story(p, &known, &set) {
+		if let Some((story, steps)) = mark_story(p, &known, &set, level_of(difficulty)) {
 			return ContradictionOutcome::Contradiction { marks: set, steps, story, difficulty };
 		}
 		let (steps, _) = explain_refutation(p, &set, difficulty).expect("the set was refuted");
@@ -370,8 +397,8 @@ pub fn contradiction(p: &Puzzle, solution: &Solution, marks: &[Mark]) -> Contrad
 /// assumption, and what follows from them up to the contradiction (without
 /// trials). Returns that chain (its steps name the facts from before the marks
 /// by `outer_steps`) and the chain explaining those facts.
-fn mark_story(p: &Puzzle, known: &[Mark], marks: &[Mark]) -> Option<(Vec<Step>, Vec<Step>)> {
-	let mut engine = Engine::explaining(p, known, Level::Connectivity);
+fn mark_story(p: &Puzzle, known: &[Mark], marks: &[Mark], level: Level) -> Option<(Vec<Step>, Vec<Step>)> {
+	let mut engine = Engine::explaining(p, known, level);
 	if engine.contradiction().is_some() {
 		return None;
 	}
@@ -414,13 +441,22 @@ fn mark_story(p: &Puzzle, known: &[Mark], marks: &[Mark]) -> Option<(Vec<Step>, 
 /// If the rules up to `difficulty` refute `marks`, the indices of the marks
 /// the refutation uses (some refutation, not the simplest).
 fn refute(p: &Puzzle, marks: &[Mark], difficulty: Difficulty) -> Option<Vec<usize>> {
-	refutation(Engine::new(p, marks, Level::Connectivity), difficulty).map(|(_, used)| used)
+	refutation(Engine::new(p, marks, level_of(difficulty)), difficulty).map(|(_, used)| used)
 }
 
 /// The simplest refutation of `marks` by the rules up to `difficulty`: its
 /// chain and the marks it uses.
 fn explain_refutation(p: &Puzzle, marks: &[Mark], difficulty: Difficulty) -> Option<(Vec<Step>, Vec<usize>)> {
-	refutation(Engine::explaining(p, marks, Level::Connectivity), difficulty)
+	refutation(Engine::explaining(p, marks, level_of(difficulty)), difficulty)
+}
+
+/// The engine level for rules up to `difficulty` (trials besides).
+fn level_of(difficulty: Difficulty) -> Level {
+	match difficulty {
+		Difficulty::Local => Level::Local,
+		Difficulty::Connectivity => Level::Connectivity,
+		_ => Level::Advanced,
+	}
 }
 
 fn refutation(mut engine: Engine, difficulty: Difficulty) -> Option<(Vec<Step>, Vec<usize>)> {
@@ -439,6 +475,10 @@ fn refutation(mut engine: Engine, difficulty: Difficulty) -> Option<(Vec<Step>, 
 /// How many times as much a step under an assumption costs as one about the
 /// board: the assumption has to be kept in mind all along.
 const HYPOTHETICAL: u32 = 2;
+
+/// The rules a trial follows its assumption with: no cut-offs (imagining
+/// within the imagined), which are also slow.
+const TRIAL_LEVEL: Level = Level::Connectivity;
 
 /// How much more explanation a cell's galaxy is worth than a wall: a wall
 /// and then the cell's last galaxy left (see [`Rule::weight`]).
@@ -487,7 +527,7 @@ impl Trials {
 	fn refute(&self, engine: &mut Engine, assumption: Fact) -> Option<Refutation> {
 		let cp = engine.checkpoint();
 		let reasons_before = engine.num_reasons() as ReasonId;
-		if engine.assume(assumption) {
+		if engine.assume_at(assumption, TRIAL_LEVEL) {
 			engine.undo(cp);
 			return None;
 		}
@@ -668,7 +708,7 @@ impl Trials {
 					let cp = engine.checkpoint();
 					let reasons_before = engine.num_reasons() as ReasonId;
 					let assumption = Fact::In(c, k);
-					if engine.assume(assumption) {
+					if engine.assume_at(assumption, TRIAL_LEVEL) {
 						engine.undo(cp);
 						continue;
 					}
@@ -824,6 +864,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 			premise_steps,
 			in_sight: false,
 			outer_steps,
+			cutoff: None,
 		});
 	}
 
@@ -894,6 +935,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 					premise_steps,
 					in_sight: false,
 					outer_steps,
+					cutoff: None,
 				});
 			}
 		}
@@ -988,6 +1030,7 @@ impl<'a, 'p> Chain<'a, 'p> {
 			premise_steps,
 			in_sight,
 			outer_steps: self.outer_of(&r.premises),
+			cutoff: r.cutoff.map(|c| *c),
 		});
 	}
 }
@@ -1044,31 +1087,64 @@ mod tests {
 		assert!(levels.iter().all(|&l| l <= Difficulty::Trial), "{levels:?}");
 	}
 
-	/// Hints with trials on a hard site puzzle: one trial each, briefly
-	/// explained.
+	/// Hints with trials on a generated hard puzzle (cut-offs are not
+	/// enough): one trial each, briefly explained; steps inside name the
+	/// facts they use from outside the trial by their steps.
 	#[test]
 	fn trial_hints_are_short() {
-		let (p, s) = site("bhzdnzqwkznzgzihzokomcri", 10, 10);
+		let (p, s) = site("kzqucimzvfzjzfvnheczzbkeh", 10, 10);
+		assert_eq!(rate_detail(&p).0, Difficulty::Trial);
 		let mut marks: Vec<Mark> = Vec::new();
-		let mut trial_hints = 0;
+		let (mut trial_hints, mut outside) = (0, 0);
 		while let HintOutcome::Hint(h) = hint(&p, &s, &marks) {
 			if h.difficulty == Difficulty::Trial {
 				trial_hints += 1;
 				let trials: Vec<&Step> = h.steps.iter().filter(|s| s.kind == StepKind::Rule(Rule::Trial)).collect();
 				let size = h.steps.len() + trials.iter().map(|s| s.inner.len()).sum::<usize>();
 				assert!(trials.len() == 1 && size <= 40, "{} trials, {size} steps", trials.len());
+				for t in &trials {
+					for inner in &t.inner {
+						assert!(inner.outer_steps.iter().all(|&j| j < h.steps.len()));
+						outside += inner.outer_steps.len();
+					}
+				}
 			}
 			marks.push(match h.target {
 				Target::Wall(e) => Mark::Edge { edge: e, kind: MarkKind::Wall },
 				Target::Paint(c, k) => Mark::Paint { cell: c, galaxy: k },
 			});
 		}
-		assert!(trial_hints > 0);
+		assert!(trial_hints > 0 && outside > 0);
+	}
+
+	/// A 12x13 puzzle a player solved by connectivity alone, rated as
+	/// needing 4 trials before cut-offs: now advanced, and hints need no trial.
+	#[test]
+	fn connectivity_puzzle_needs_no_trials() {
+		let centers = vec![
+			(0, 1), (1, 13), (4, 0), (4, 2), (4, 13), (4, 21), (6, 13), (6, 19), (9, 13), (10, 1), (13, 6), (13, 9), (13, 13), (14, 1),
+			(15, 4), (15, 16), (16, 1), (16, 14), (16, 18), (16, 21), (17, 8), (17, 11), (18, 15), (18, 21), (19, 1), (19, 6), (20, 8),
+			(20, 18), (21, 4), (21, 10), (22, 18), (23, 1), (23, 13), (23, 22), (24, 7), (24, 18),
+		];
+		let p = Puzzle::new(12, 13, centers).unwrap();
+		assert_eq!(rate_detail(&p), (Difficulty::Advanced, 0));
+		let s = search::solve(&p, &[], 1).solutions.remove(0);
+		let mut marks: Vec<Mark> = Vec::new();
+		let mut cutoffs = 0;
+		while let HintOutcome::Hint(h) = hint(&p, &s, &marks) {
+			assert!(h.difficulty <= Difficulty::Advanced, "{:?}", h.difficulty);
+			cutoffs += usize::from(h.difficulty == Difficulty::Advanced);
+			marks.push(match h.target {
+				Target::Wall(e) => Mark::Edge { edge: e, kind: MarkKind::Wall },
+				Target::Paint(c, k) => Mark::Paint { cell: c, galaxy: k },
+			});
+		}
+		assert!(cutoffs > 0);
 	}
 
 	/// A position from a player's screenshot (a generated 10x10 hard puzzle,
 	/// with their walls and paint) where the simplest single trial took 20
-	/// steps.
+	/// steps; a cut-off does without.
 	fn screenshot_position() -> (Puzzle, Solution, Vec<Mark>) {
 		let centers = vec![
 			(0, 3), (0, 13), (2, 17), (3, 8), (4, 10), (4, 17), (6, 3), (6, 12), (7, 0), (9, 16),
@@ -1093,16 +1169,15 @@ mod tests {
 	}
 
 	#[test]
-	fn screenshot_hint_uses_short_trials() {
+	fn screenshot_hint_is_a_cutoff() {
 		let (p, s, marks) = screenshot_position();
 		let HintOutcome::Hint(h) = hint(&p, &s, &marks) else { panic!("no hint") };
-		assert_eq!(h.difficulty, Difficulty::Trial);
-		let inner: Vec<usize> = h.steps.iter().filter(|s| s.kind == StepKind::Rule(Rule::Trial)).map(|s| s.inner.len()).collect();
-		println!("target {:?}, {} steps, trials with {inner:?} steps", h.target, h.steps.len());
-		assert!(!inner.is_empty() && inner.iter().all(|&n| n <= 12), "{inner:?}");
-		// A corridor: the cells on the way to a known cell, in one step.
-		let corridor = h.steps.iter().flat_map(|s| s.inner.iter()).any(|s| s.kind == StepKind::Rule(Rule::Articulation) && s.cells.len() > 1);
-		assert!(corridor, "no corridor of several cells");
+		assert_eq!(h.difficulty, Difficulty::Advanced);
+		assert!(h.steps.len() <= 16, "{} steps", h.steps.len());
+		// The galaxy imagined with the corridors to the cell and its mirror,
+		// cutting a cell off every galaxy.
+		let cut = h.steps.iter().find_map(|s| s.cutoff.as_ref()).expect("no cut-off");
+		assert!(cut.taken.len() > 2 && cut.galaxy.is_none(), "{cut:?}");
 	}
 
 	#[test]
@@ -1177,9 +1252,10 @@ mod screenshot12 {
 	use crate::search;
 
 	/// A 12x12 position from a player's screenshot (their walls and paint)
-	/// where the hint is a trial whose steps use facts from outside it.
+	/// where the hint was a trial whose steps use facts from outside it; now
+	/// a cut-off resting on reachability.
 	#[test]
-	fn trial_steps_name_outside_facts() {
+	fn cutoff_names_outside_facts() {
 		let centers = vec![
 			(0, 12), (2, 11), (5, 15), (5, 22), (6, 1), (7, 19), (8, 7), (8, 13), (9, 0), (10, 4), (10, 12), (14, 6), (14, 15),
 			(15, 3), (17, 0), (16, 18), (18, 5), (18, 12), (19, 14), (20, 22), (20, 4), (21, 16), (22, 3), (22, 9), (22, 13), (22, 19),
@@ -1228,12 +1304,9 @@ mod screenshot12 {
 		}
 		assert!(!marks.iter().any(|m| is_wrong(&p, &s, m)));
 		let HintOutcome::Hint(h) = hint(&p, &s, &marks) else { panic!("no hint") };
-		assert_eq!(h.target, Target::Wall(p.edge_between(p.cell(7, 10), p.cell(8, 10)).unwrap()));
-		let trial = h.steps.last().unwrap();
-		assert_eq!(trial.kind, StepKind::Rule(Rule::Trial));
-		// Some step inside names the reachability fact it uses from outside.
-		let outside: Vec<usize> = trial.inner.iter().flat_map(|s| s.outer_steps.iter().copied()).collect();
-		assert!(outside.iter().any(|&j| h.steps[j].kind == StepKind::Rule(Rule::Unreachable)), "{outside:?}");
+		assert_eq!(h.difficulty, Difficulty::Advanced);
+		let cut = h.steps.iter().find(|s| s.kind == StepKind::Rule(Rule::Cutoff)).expect("no cut-off");
+		assert!(cut.premise_steps.iter().any(|&j| h.steps[j].kind == StepKind::Rule(Rule::Unreachable)), "{:?}", cut.premise_steps);
 	}
 }
 

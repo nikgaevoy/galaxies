@@ -170,9 +170,10 @@ fn load(input: &str) -> Result<Value, String> {
 		"task": parsed.task.unwrap_or_else(|| formats::to_site_task(&p)),
 		"difficulty": difficulty_name(difficulty),
 		"trials": trials,
-		"grade": match assist::grade(difficulty, trials) {
+		"grade": match assist::grade(difficulty, trials, p.num_cells()) {
 			assist::Grade::Easy => "easy",
 			assist::Grade::Medium => "medium",
+			assist::Grade::Advanced => "advanced",
 			assist::Grade::Hard => "hard",
 			assist::Grade::VeryHard => "very_hard",
 		},
@@ -216,6 +217,7 @@ fn difficulty_name(d: Difficulty) -> &'static str {
 	match d {
 		Difficulty::Local => "local",
 		Difficulty::Connectivity => "connectivity",
+		Difficulty::Advanced => "advanced",
 		Difficulty::Trial => "trial",
 		Difficulty::Search => "search",
 	}
@@ -224,6 +226,7 @@ fn difficulty_name(d: Difficulty) -> &'static str {
 fn difficulty_from(s: &str) -> Difficulty {
 	match s {
 		"connectivity" => Difficulty::Connectivity,
+		"advanced" => Difficulty::Advanced,
 		"trial" => Difficulty::Trial,
 		"search" => Difficulty::Search,
 		_ => Difficulty::Local,
@@ -237,6 +240,7 @@ fn rule_name(r: Rule) -> &'static str {
 		Rule::MirrorIn => "mirror_in",
 		Rule::Unreachable => "unreachable",
 		Rule::Articulation => "articulation",
+		Rule::Cutoff => "cutoff",
 		Rule::Wall => "wall",
 		Rule::NoWall => "nowall",
 		Rule::Region => "region",
@@ -271,6 +275,11 @@ fn step_json(s: &Step) -> Value {
 		"premise_steps": s.premise_steps,
 		"in_sight": s.in_sight,
 		"outer_steps": s.outer_steps,
+		// A cut-off: the cells imagined in the galaxy, the cell cut off, and
+		// its galaxy if it is known (else no galaxy could reach it).
+		"taken": s.cutoff.as_ref().map(|c| c.taken.clone()),
+		"cut": s.cutoff.as_ref().map(|c| c.cell),
+		"cut_galaxy": s.cutoff.as_ref().and_then(|c| c.galaxy),
 	})
 }
 

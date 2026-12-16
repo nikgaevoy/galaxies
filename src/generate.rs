@@ -125,7 +125,10 @@ pub fn generate_with(width: usize, height: usize, target: Difficulty, seed: u64,
 	if target == Difficulty::Search {
 		// Very hard puzzles are rare on small grids, where attempts are cheap;
 		// on big grids each attempt takes a while (seconds in a browser).
-		attempts = if cells <= 400 {
+		attempts = if cells <= 256 {
+			// Rarer still since cut-offs; attempts here take milliseconds.
+			(effort * 40_000 / cells).clamp(20, 300 * effort)
+		} else if cells <= 400 {
 			(effort * 20_000 / cells).clamp(20, 300 * effort)
 		} else {
 			(effort * 6_000 / cells).clamp(4, 60 * effort)
@@ -134,8 +137,12 @@ pub fn generate_with(width: usize, height: usize, target: Difficulty, seed: u64,
 	let shapes: &[Shape] = match target {
 		Difficulty::Local => &[Shape::new(3, 0), Shape::new(5, 0), Shape::new(6, 30)],
 		Difficulty::Connectivity => &[Shape::new(6, 30), Shape::new(8, 50), Shape::new(10, 50)],
+		// Cut-offs are needed mostly with big galaxies (rarely on small
+		// grids). Puzzles needing trials (cut-offs being tried first) are rare
+		// with any galaxies; these make them most cheaply for the grid sizes.
+		Difficulty::Advanced => &[Shape::new(24, 75), Shape::new(24, 60), Shape::new(40, 80)],
 		Difficulty::Trial => &[Shape::new(12, 60), Shape::new(18, 70), Shape::new(24, 60)],
-		Difficulty::Search => &[Shape::new(24, 75), Shape::new(40, 80), Shape::new(60, 85)],
+		Difficulty::Search => &[Shape::new(24, 60), Shape::new(40, 80), Shape::new(30, 70)],
 	};
 	// Ranked by distance from the target, then by single-cell galaxies.
 	let mut best: Option<((u32, i64), Puzzle)> = None;
@@ -145,7 +152,8 @@ pub fn generate_with(width: usize, height: usize, target: Difficulty, seed: u64,
 	let mut extra = if target == Difficulty::Search {
 		0
 	} else if options.merge {
-		2
+		// Attempts on big grids take a while (seconds in a browser).
+		if cells > 400 { 0 } else { 2 }
 	} else {
 		attempts / 4
 	};
@@ -157,15 +165,17 @@ pub fn generate_with(width: usize, height: usize, target: Difficulty, seed: u64,
 		if !options.holes && (0..p.num_galaxies()).any(|k| has_hole(width, height, &owner, k)) {
 			continue;
 		}
-		let (d, trials) = assist::rate_detail(&p);
+		// Trials counted as far as they tell the grade wanted apart.
+		let (d, trials) = assist::rate_bounded(&p, if target <= Difficulty::Advanced { 0 } else { assist::very_hard_trials(cells) });
 		let singles = singles(&p, &owner) as i64;
 		let want = match target {
 			Difficulty::Local => Grade::Easy,
 			Difficulty::Connectivity => Grade::Medium,
+			Difficulty::Advanced => Grade::Advanced,
 			Difficulty::Trial => Grade::Hard,
 			Difficulty::Search => Grade::VeryHard,
 		};
-		let miss = (assist::grade(d, trials) as i32 - want as i32).unsigned_abs();
+		let miss = (assist::grade(d, trials, cells) as i32 - want as i32).unsigned_abs();
 		let score = if target == Difficulty::Search {
 			// Very hard, and the harder the better.
 			(miss, -(trials as i64) * 4 - if d == Difficulty::Search { 1000 } else { 0 } + singles)
@@ -881,7 +891,7 @@ mod profile {
 				let t = std::time::Instant::now();
 				let (d, trials) = assist::rate_detail(&p);
 				t_rate += t.elapsed().as_secs_f64();
-				best = best.max((assist::grade(d, trials), trials));
+				best = best.max((assist::grade(d, trials, w * w), trials));
 			}
 			println!(
 				"{w}x{w} seed {seed}: {ok} ok, {none} failed; fill {t_fill:.2}s unique {t_unique:.2}s rate {t_rate:.2}s; best {best:?}; total {:.2}s",

@@ -356,7 +356,7 @@ async function run(browser, name, contextOptions) {
 	// A puzzle that needs trials shows how many after its grade; one that
 	// needs none shows none.
 	check(!/\(/.test(await page.locator("#info").innerText()), `${name}: no number for a puzzle without trials`);
-	await page.evaluate(() => loadInput("bhzdnzqwkznzgzihzokomcri 10 10"));
+	await page.evaluate(() => loadInput("kzqucimzvfzjzfvnheczzbkeh 10 10"));
 	const trialsInfo = await page.evaluate(() => [$("info").textContent, S.p.trials]);
 	check(trialsInfo[1] > 0 && trialsInfo[0].includes(`(${trialsInfo[1]})`), `${name}: the trials a puzzle needs, after its grade (${JSON.stringify(trialsInfo)})`);
 	await page.evaluate(() => loadInput("cdcntdwd 5 5"));

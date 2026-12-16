@@ -246,10 +246,47 @@ async function run(browser, name, contextOptions, scale) {
 	console.log(`     ${name}: 30x30 hint in ${Date.now() - t0} ms`);
 	await page.screenshot({ path: `${out}/${name}-30x30.png` });
 
-	// A hard site puzzle played by hints up to one that needs a trial: the
-	// trial is told step by step, from the assumption to the contradiction.
-	const trialHint = await page.evaluate(() => {
+	// A site puzzle played by hints up to a cut-off: the galaxy's imagined
+	// cells dashed, the cell cut off outlined in red.
+	const cutHint = await page.evaluate(() => {
 		setPuzzle(api({ cmd: "load", input: "bhzdnzqwkznzgzihzokomcri 10 10" }));
+		for (let i = 0; i < 300; i++) {
+			const h = api(withMarks({ cmd: "hint" }));
+			if (h.status !== "hint") return null;
+			if (h.difficulty === "advanced") return { info: $("info").textContent };
+			const tg = h.target;
+			if (tg.type === "wall") applyChanges([{ e: tg.edge, to: 1 }], false);
+			else applyChanges(paintChanges(tg.cell, tg.galaxy), false);
+		}
+		return null;
+	});
+	check(cutHint !== null && /Продвинутый|Advanced/.test(cutHint.info), `${name}: a hint is a cut-off, the puzzle advanced (${JSON.stringify(cutHint)})`);
+	for (let l = 0; l < 3; l++) await page.click("#btn-hint");
+	const cut = await page.evaluate(() => {
+		// The cut-off step itself (the last step, or a premise on the way).
+		const o = S.overlay;
+		const list = o.nav[0].list;
+		const j = list.findIndex((s) => s.rule === "cutoff");
+		if (j < 0) return null;
+		o.nav.push({ list, idx: j });
+		renderOverlay();
+		refreshPanel();
+		return {
+			text: document.querySelector("#panel").innerText,
+			taken: list[j].taken.length,
+			imagined: document.querySelectorAll("#g-over-cells rect[style*='dasharray']").length,
+			cut: document.querySelectorAll(`#g-over-cells rect[style*='${css("--tail")}']`).length,
+		};
+	});
+	check(cut && /(рамке|outlined in red)/.test(cut.text) && cut.imagined === cut.taken && cut.cut === 1, `${name}: the cut-off is told and drawn (${JSON.stringify(cut && { taken: cut.taken, imagined: cut.imagined, cut: cut.cut })})`);
+	await page.screenshot({ path: `${out}/${name}-cutoff.png` });
+	await page.evaluate(() => { S.overlay = null; renderOverlay(); });
+
+	// A generated puzzle that needs trials, played by hints up to one that
+	// needs a trial: the trial is told step by step, from the assumption to
+	// the contradiction.
+	const trialHint = await page.evaluate(() => {
+		setPuzzle(api({ cmd: "load", input: "kzqucimzvfzjzfvnheczzbkeh 10 10" }));
 		for (let i = 0; i < 300; i++) {
 			const t0 = performance.now();
 			const h = api(withMarks({ cmd: "hint" }));

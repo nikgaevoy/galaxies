@@ -163,6 +163,7 @@ fn cmd_gen(w: &str, h: &str, level: &str, seeds: &str) -> Result<bool, String> {
 	let target = match level {
 		"local" => Difficulty::Local,
 		"connectivity" => Difficulty::Connectivity,
+		"advanced" => Difficulty::Advanced,
 		"trial" => Difficulty::Trial,
 		"search" => Difficulty::Search,
 		_ => return Err(format!("unknown level {level:?}")),
@@ -196,6 +197,7 @@ fn cmd_corpus(w: &str, h: &str, level: &str, n: &str, first: &str) -> Result<boo
 	let target = match level {
 		"local" => Difficulty::Local,
 		"connectivity" => Difficulty::Connectivity,
+		"advanced" => Difficulty::Advanced,
 		"trial" => Difficulty::Trial,
 		"search" => Difficulty::Search,
 		_ => return Err(format!("unknown level {level:?}")),
@@ -221,6 +223,7 @@ fn parse_level(level: &str) -> Result<galaxies::assist::Difficulty, String> {
 	match level {
 		"local" => Ok(Difficulty::Local),
 		"connectivity" => Ok(Difficulty::Connectivity),
+		"advanced" => Ok(Difficulty::Advanced),
 		"trial" => Ok(Difficulty::Trial),
 		"search" => Ok(Difficulty::Search),
 		_ => Err(format!("unknown level {level:?}")),
@@ -297,7 +300,8 @@ fn cmd_stats(w: &str, h: &str, level: &str, n: &str, rest: &[&str]) -> Result<bo
 		}
 	}
 	let mut sizes = Sizes::default();
-	let mut grades = [0usize; 4];
+	let mut grades = [0usize; 5];
+	let mut trial_counts: std::collections::BTreeMap<usize, usize> = Default::default();
 	let (mut trials_sum, mut time_sum, mut time_max) = (0, 0.0f64, 0.0f64);
 	for seed in 1..=n as u64 {
 		let start = std::time::Instant::now();
@@ -310,15 +314,19 @@ fn cmd_stats(w: &str, h: &str, level: &str, n: &str, rest: &[&str]) -> Result<bo
 			return Err(format!("seed {seed}: {} solutions", found.solutions.len()));
 		}
 		let (d, trials) = assist::rate_detail(&p);
-		grades[assist::grade(d, trials) as usize] += 1;
+		grades[assist::grade(d, trials, p.num_cells()) as usize] += 1;
 		trials_sum += trials;
+		if d >= assist::Difficulty::Trial {
+			*trial_counts.entry(if d == assist::Difficulty::Search { usize::MAX } else { trials }).or_insert(0) += 1;
+		}
 		sizes.add(&galaxy_sizes(&p, Some(&found.solutions[0].owner)).unwrap());
 	}
 	let want = match target {
 		galaxies::assist::Difficulty::Local => 0,
 		galaxies::assist::Difficulty::Connectivity => 1,
-		galaxies::assist::Difficulty::Trial => 2,
-		galaxies::assist::Difficulty::Search => 3,
+		galaxies::assist::Difficulty::Advanced => 2,
+		galaxies::assist::Difficulty::Trial => 3,
+		galaxies::assist::Difficulty::Search => 4,
 	};
 	println!(
 		"{w}x{h} {level} {}{}: {}; on target {}/{n} (grades {grades:?}), trials {:.1}, {:.0} ms avg, {:.0} max; all unique",
@@ -330,6 +338,11 @@ fn cmd_stats(w: &str, h: &str, level: &str, n: &str, rest: &[&str]) -> Result<bo
 		time_sum / n as f64,
 		time_max,
 	);
+	if !trial_counts.is_empty() {
+		let counts: Vec<String> =
+			trial_counts.iter().map(|(t, n)| if *t == usize::MAX { format!("more:{n}") } else { format!("{t}:{n}") }).collect();
+		println!("  puzzles by trials needed: {}", counts.join(" "));
+	}
 	Ok(true)
 }
 
@@ -533,7 +546,7 @@ fn beats(list: &[galaxies::assist::Step]) -> usize {
 		StepKind::Rule(r) => Some(r),
 		_ => None,
 	};
-	let own = |s: &galaxies::assist::Step| s.kind == StepKind::Contradiction || matches!(rule(s), Some(Rule::Assumption | Rule::Unreachable | Rule::Trial));
+	let own = |s: &galaxies::assist::Step| s.kind == StepKind::Contradiction || matches!(rule(s), Some(Rule::Assumption | Rule::Unreachable | Rule::Cutoff | Rule::Trial));
 	// An edge assumed open: what follows about its two cells' galaxies from
 	// it alone goes with it.
 	let mut opening = std::collections::HashSet::new();

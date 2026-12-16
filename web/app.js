@@ -589,13 +589,14 @@ function current(o) {
  * galaxy left, a path through it) goes with the mirror or the path it gives,
  * the assumption goes with its mirror, and the same deduction from the same
  * facts for several cells (the mirrors of a corridor) is one beat; the
- * assumption otherwise, reachability and the contradiction are beats of their
- * own. Each beat: its main step, the steps told alongside it as equals
- * (`also`), and all its steps, in order. */
+ * assumption otherwise, reachability, cut-offs and the contradiction are
+ * beats of their own. Each beat: its main step, the steps told alongside it
+ * as equals (`also`), and all its steps, in an order where each beat comes
+ * after those it rests on. */
 function beatsOf(list) {
 	const users = list.map(() => []);
 	list.forEach((s, i) => s.premise_steps.forEach((j) => users[j].push(i)));
-	const own = (s) => s.kind === "contradiction" || (s.kind === "rule" && ["assumption", "unreachable", "trial"].includes(s.rule));
+	const own = (s) => s.kind === "contradiction" || (s.kind === "rule" && ["assumption", "unreachable", "cutoff", "trial"].includes(s.rule));
 	const isRule = (s, rule) => s.kind === "rule" && s.rule === rule;
 	// An edge assumed open: the two cells share a galaxy, and what follows
 	// about their galaxies from that alone (the one galaxy they can share)
@@ -655,7 +656,21 @@ function beatsOf(list) {
 		}
 	}
 	for (const b of beats) b.steps.sort((x, y) => x - y);
-	return beats.sort((a, b) => a.main - b.main);
+	// Each beat after the beats it rests on, else in the order of their
+	// first steps (the assumption first, even if its mirror comes later).
+	const beatOf = [];
+	beats.forEach((b, i) => b.steps.forEach((j) => (beatOf[j] = i)));
+	const deps = beats.map((b, i) => new Set(b.steps.flatMap((j) => list[j].premise_steps.map((p) => beatOf[p])).filter((d) => d !== i && d !== undefined)));
+	const told = new Set();
+	const order = [];
+	while (order.length < beats.length) {
+		const left = beats.map((_, i) => i).filter((i) => !told.has(i));
+		const ready = left.filter((i) => [...deps[i]].every((d) => told.has(d)));
+		const next = (ready.length ? ready : left).reduce((a, b) => (beats[b].steps[0] < beats[a].steps[0] ? b : a));
+		told.add(next);
+		order.push(beats[next]);
+	}
+	return order;
 }
 
 /** Opens a trial's chain (with the chain around it) as a story, beat by
@@ -706,6 +721,24 @@ function stepOverlay(o, cells, edges, rings) {
 	}
 	const conflict = s.kind === "contradiction";
 	for (const c of s.premise_cells) cells += cellRect(c, css("--premise"));
+	if (s.kind === "rule" && s.rule === "cutoff" && s.taken) {
+		// What the galaxy would take, dashed in its color, and the cell it
+		// would cut off, in red (with the center of its galaxy, if known).
+		const color = galaxyColor(s.galaxy);
+		for (const c of s.taken) {
+			const [r, cc] = cellRC(c);
+			cells += `<rect x="${PAD + cc * CS + 3}" y="${PAD + r * CS + 3}" width="${CS - 6}" height="${CS - 6}" style="fill:${color};fill-opacity:.35;stroke:${color};stroke-width:3;stroke-dasharray:5 4"/>`;
+		}
+		// The cell cut off: outlined in red and crossed out.
+		const [r, cc] = cellRC(s.cut);
+		const [x0, y0, x1, y1] = [PAD + cc * CS + CS * 0.25, PAD + r * CS + CS * 0.25, PAD + cc * CS + CS * 0.75, PAD + r * CS + CS * 0.75];
+		cells += cellOutline(s.cut, css("--tail")) +
+			`<path d="M${x0} ${y0}L${x1} ${y1}M${x1} ${y0}L${x0} ${y1}" style="stroke:${css("--tail")};stroke-width:5;stroke-linecap:round"/>`;
+		if (s.cut_galaxy !== null && s.cut_galaxy !== undefined) {
+			const [x, y] = centerXY(s.cut_galaxy);
+			rings += `<circle cx="${x}" cy="${y}" r="${CS * 0.27}" style="fill:none;stroke:${galaxyColor(s.cut_galaxy)};stroke-width:4"/>`;
+		}
+	}
 	if (!s.edges.length || conflict) {
 		for (const c of s.cells) cells += cellRect(c, conflict ? "rgba(224,49,49,.45)" : css("--concl"));
 	}
@@ -1201,6 +1234,10 @@ function stepText(s) {
 			if (s.rule === "assumption" && s.mark) return t(s.edges.length ? (s.positive ? "r_mark_nowall" : "r_mark_wall") : "r_mark_paint");
 			if (s.rule === "assumption" && s.edges.length) return t(s.positive ? "r_assumption_nowall" : "r_assumption_wall");
 			if (s.rule === "articulation" && s.cells.length > 1) return t("r_articulation_many");
+			if (s.rule === "cutoff") {
+				const corridor = s.taken && s.taken.length > s.cells.length;
+				return t((corridor ? "r_cutoff" : "r_cutoff_pair") + (s.cut_galaxy !== null && s.cut_galaxy !== undefined ? "_known" : ""));
+			}
 			if (s.rule === "nowall" && !s.premise_cells.length) return t("r_nowall_geom");
 			if (s.rule === "symmetry" && isOtherCenterCell(s.premise_cells[0], s.galaxy)) return t("r_symmetry_center");
 			if (s.rule === "separate" && !s.premise_cells.length) return t("r_separate_geom");
@@ -1515,7 +1552,7 @@ $("gen-go").addEventListener("click", () => {
 		const r = api({ cmd: "generate", width: w, height: h, difficulty, holes: $("gen-holes").checked, seed: Date.now() % 1e9 });
 		if (r.error) return setPanel(() => `<p class="error">${esc(t("err_wasm", { msg: r.error }))}</p>`);
 		setPuzzle(r);
-		const want = { local: "easy", connectivity: "medium", trial: "hard", search: "very_hard" }[difficulty];
+		const want = { local: "easy", connectivity: "medium", advanced: "advanced", trial: "hard", search: "very_hard" }[difficulty];
 		if (r.grade !== want) setPanel(() => `<p>${esc(t("gen_missed", { want: gradeName(want), got: gradeName(r.grade) }))}</p>`);
 	});
 });

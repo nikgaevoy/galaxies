@@ -38,7 +38,7 @@ fn play_corpus_with_hints() {
 fn play(max_size: usize) {
 	let path = format!("{}/corpus.txt", env!("CARGO_MANIFEST_DIR"));
 	let text = std::fs::read_to_string(&path).unwrap();
-	let mut counts = [0usize; 5];
+	let mut counts = [0usize; 6];
 	let mut slowest = (0.0f64, String::new());
 	for line in text.lines() {
 		let [label, w, h, task, _] = line.split_whitespace().collect::<Vec<_>>()[..] else { continue };
@@ -67,9 +67,10 @@ fn play(max_size: usize) {
 		}
 	}
 	println!(
-		"hints by difficulty: local {}, connectivity {}, trial {}, search {}; slowest hint {:.1} ms ({})",
+		"hints by difficulty: local {}, connectivity {}, advanced {}, trial {}, search {}; slowest hint {:.1} ms ({})",
 		counts[Difficulty::Local as usize],
 		counts[Difficulty::Connectivity as usize],
+		counts[Difficulty::Advanced as usize],
 		counts[Difficulty::Trial as usize],
 		counts[Difficulty::Search as usize],
 		slowest.0,
@@ -89,7 +90,7 @@ fn contradictions_in_corpus() {
 		seed ^= seed << 17;
 		(seed % n as u64) as usize
 	};
-	let mut by_level = [0usize; 5];
+	let mut by_level = [0usize; 6];
 	for line in text.lines().step_by(3) {
 		let [label, w, h, task, _] = line.split_whitespace().collect::<Vec<_>>()[..] else { continue };
 		let p = Puzzle::from_site_task(task, w.parse().unwrap(), h.parse().unwrap()).unwrap();
@@ -120,7 +121,7 @@ fn single_wrong_marks_are_their_own_contradiction() {
 	use galaxies::assist::{ContradictionOutcome, contradiction};
 	let path = format!("{}/corpus.txt", env!("CARGO_MANIFEST_DIR"));
 	let text = std::fs::read_to_string(&path).unwrap();
-	let mut by_level = [0usize; 5];
+	let mut by_level = [0usize; 6];
 	for line in text.lines().step_by(2) {
 		let [label, w, h, task, _] = line.split_whitespace().collect::<Vec<_>>()[..] else { continue };
 		let p = Puzzle::from_site_task(task, w.parse().unwrap(), h.parse().unwrap()).unwrap();
