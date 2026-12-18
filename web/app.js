@@ -352,15 +352,17 @@ function galaxyFills() {
  * Twelve hues (red, orange, yellow, lime, green, mint, cyan, azure, blue,
  * lavender, violet, pink), chosen to differ as much as possible as the board
  * shows them (see FILL), in both themes, with no dark ones: a dark color
- * looks like a faded light one. */
+ * looks like a faded light one; then softened (chroma down 15%) so as not
+ * to glare, and the orange lightened so as not to look brown on the dark
+ * background. */
 const PALETTE = [
-	"#e1005a", "#f05a0f", "#ffd000", "#b4ff1e", "#34a83a", "#1effa5",
-	"#1ef0ff", "#1ea5ff", "#3c3cff", "#b496ff", "#d21eff", "#ff87a5",
+	"#d3315d", "#f08a3c", "#fcd03f", "#c0fc4f", "#4ba549", "#5cfbae",
+	"#5eedf9", "#4ea4f0", "#5143e6", "#b399f2", "#c83fec", "#f48ea6",
 ];
 
 /** How strongly cells are filled with their galaxy's color, by theme:
  * stronger on the dark background, where a weak fill looks muddy. */
-const FILL = { light: 0.45, dark: 0.75 };
+const FILL = { light: 0.45, dark: 0.7 };
 const BACKGROUND = { light: "#f6f4ef", dark: "#1c1c1e" };
 
 function fillOpacity() {
@@ -445,7 +447,7 @@ const EXAMPLE = {
 	size: 5,
 	owner: "BAAAABCCDDBCCDEBFFDEFFDDE",
 	centers: [[0, 5], [3, 0], [3, 3], [5, 6], [6, 8], [7, 2]],
-	colors: ["#3c3cff", "#f05a0f", "#34a83a", "#e1005a", "#ffd000", "#d21eff"],
+	colors: ["#5143e6", "#f08a3c", "#4ba549", "#d3315d", "#fcd03f", "#c83fec"],
 };
 
 /** The rules example as an SVG: the puzzle or, if `solved`, its solution. */
@@ -638,7 +640,7 @@ function axisLine(c, k) {
 	const [r, cc] = cellRC(c);
 	const [mr, mc] = cellRC(m);
 	const d = `M${PAD + (cc + 0.5) * CS} ${PAD + (r + 0.5) * CS}L${PAD + (mc + 0.5) * CS} ${PAD + (mr + 0.5) * CS}`;
-	return `<path class="symcase" d="${d}"/><path class="symline" d="${d}" style="stroke:${galaxyColor(k)}"/>`;
+	return `<path class="symline" d="${d}" style="stroke:${galaxyColor(k)}"/>`;
 }
 
 /** A trial's chain in beats, the way a person would tell it: an exclusion
@@ -939,9 +941,9 @@ function completedGalaxies(owner) {
  * is known (a center's cell, a painted cell, a closed area) shows only its
  * own galaxy. Mirrors that cannot be in the galaxy are crossed out, their
  * lines faint. Lines leaving the cell in nearly the same direction would run
- * together: they fan out as S-curves (bent to either side of the bunch at
- * the cell, the other way at the mirror) that still pass through their
- * centers. */
+ * together: the shortest goes straight, each longer one bends into an
+ * S-curve that still passes through its center, the more lines it goes
+ * around the more, all to the side away from other lines. */
 function symOverlay(owner) {
 	const c = S.symCell;
 	if (S.tool !== "sym" || c === null) return "";
@@ -963,8 +965,7 @@ function symOverlay(owner) {
 		lines.push({ k, m, dim, x, y, angle: Math.atan2(y - y0, x - x0), dist: Math.hypot(x - x0, y - y0) });
 	});
 	// Bunches of lines in nearly one direction (within a few degrees of the
-	// bunch's first line, going around the circle from a gap), each line with
-	// its place from the middle of its bunch.
+	// bunch's first line, going around the circle from a gap).
 	lines.sort((a, b) => a.angle - b.angle || a.dist - b.dist);
 	const apart = (a, b) => Math.abs(((b.angle - a.angle + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
 	const NEAR = 0.12;
@@ -978,23 +979,45 @@ function symOverlay(owner) {
 		else bunches.push([l]);
 	}
 	let out = cellRect(c, "rgba(47,111,223,.25)");
+	// A line's curve: control points symmetric about the center, so that it
+	// passes it; the more lines it goes around (`turns`), the more it bends
+	// (a bend b strays about 0.3 b from the straight line; less on short
+	// lines).
+	const curve = ({ m, x, y, dist }, turns) => {
+		const [mr, mc] = cellRC(m);
+		const x1 = PAD + (mc + 0.5) * CS;
+		const y1 = PAD + (mr + 0.5) * CS;
+		const len = dist || 1;
+		const bend = turns * CS * 1.2 * Math.min(1, len / (3 * CS));
+		const ux = (x - x0) * 0.6 - ((y - y0) / len) * bend;
+		const uy = (y - y0) * 0.6 + ((x - x0) / len) * bend;
+		return [x0, y0, x0 + ux, y0 + uy, x1 - ux, y1 - uy, x1, y1];
+	};
+	const onBoard = (pts) => {
+		const at = (t, i) => (1 - t) ** 3 * pts[i] + 3 * (1 - t) ** 2 * t * pts[i + 2] + 3 * (1 - t) * t * t * pts[i + 4] + t ** 3 * pts[i + 6];
+		const [w, h] = [PAD + S.p.width * CS, PAD + S.p.height * CS];
+		for (let t = 0.05; t < 1; t += 0.05) {
+			const [x, y] = [at(t, 0), at(t, 1)];
+			if (x < PAD || y < PAD || x > w || y > h) return false;
+		}
+		return true;
+	};
 	for (const bunch of bunches) {
-		bunch.forEach(({ k, m, dim, x, y, dist }, i) => {
-			const [mr, mc] = cellRC(m);
-			const x1 = PAD + (mc + 0.5) * CS;
-			const y1 = PAD + (mr + 0.5) * CS;
-			// Control points symmetric about the center: the curve passes it.
-			// (A bend b strays about 0.3 b from the straight line; less for
-			// short lines.)
-			const len = dist || 1;
-			const bend = (i - (bunch.length - 1) / 2) * CS * 1.4 * Math.min(1, len / (3 * CS));
-			const ux = (x - x0) * 0.6 - ((y - y0) / len) * bend;
-			const uy = (y - y0) * 0.6 + ((x - x0) / len) * bend;
-			const d = `M${x0} ${y0}C${x0 + ux} ${y0 + uy} ${x1 - ux} ${y1 - uy} ${x1} ${y1}`;
+		// The shortest line straight, the others bent away from the nearest
+		// line outside the bunch (the other way if that leaves the board).
+		bunch.sort((a, b) => a.dist - b.dist);
+		const outside = lines.filter((l) => !bunch.includes(l));
+		const nearest = outside.length ? outside.reduce((a, b) => (apart(bunch[0], b) < apart(bunch[0], a) ? b : a)) : null;
+		let side = nearest && Math.sin(nearest.angle - bunch[0].angle) > 0 ? -1 : 1;
+		const last = bunch.length - 1;
+		if (last && !onBoard(curve(bunch[last], side * last)) && onBoard(curve(bunch[last], -side * last))) side = -side;
+		bunch.forEach((line, i) => {
+			const { k, dim } = line;
+			const pts = curve(line, side * i);
+			const [x1, y1] = [pts[6], pts[7]];
+			const d = `M${pts[0]} ${pts[1]}C${pts[2]} ${pts[3]} ${pts[4]} ${pts[5]} ${x1} ${y1}`;
 			const color = galaxyColor(k);
 			const faint = dim ? ";opacity:.35" : "";
-			// Over a dark line, so that light colors show on a light board.
-			out += `<path class="symcase" d="${d}" style="${faint.slice(1)}"/>`;
 			out += `<path class="symline${dim ? " dim" : ""}" data-k="${k}" d="${d}" style="stroke:${color}${faint}"/>`;
 			const h = CS * 0.2;
 			out += dim

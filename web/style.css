@@ -625,18 +625,6 @@ label.check {
 	fill: none;
 }
 
-#board .symcase {
-	stroke: rgba(0, 0, 0, 0.2);
-	stroke-width: 4.5;
-	fill: none;
-}
-
-@media (prefers-color-scheme: dark) {
-	#board .symcase {
-		stroke: rgba(0, 0, 0, 0.5);
-	}
-}
-
 @media (max-width: 480px) {
 	/* Help buttons two by two. */
 	.helprow {
