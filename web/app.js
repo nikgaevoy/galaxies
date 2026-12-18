@@ -348,11 +348,24 @@ function galaxyFills() {
 	return owner;
 }
 
-/** Distinct colors; galaxies get them so that close centers differ most. */
+/** Distinct colors; galaxies get them so that close centers differ most.
+ * Twelve hues (red, orange, yellow, lime, green, mint, cyan, azure, blue,
+ * lavender, violet, pink), chosen to differ as much as possible as the board
+ * shows them (see FILL), in both themes, with no dark ones: a dark color
+ * looks like a faded light one. */
 const PALETTE = [
-	"#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4",
-	"#42d4f4", "#f032e6", "#bfef45", "#469990", "#9a6324", "#dcbeff",
+	"#e1005a", "#f05a0f", "#ffd000", "#b4ff1e", "#34a83a", "#1effa5",
+	"#1ef0ff", "#1ea5ff", "#3c3cff", "#b496ff", "#d21eff", "#ff87a5",
 ];
+
+/** How strongly cells are filled with their galaxy's color, by theme:
+ * stronger on the dark background, where a weak fill looks muddy. */
+const FILL = { light: 0.45, dark: 0.75 };
+const BACKGROUND = { light: "#f6f4ef", dark: "#1c1c1e" };
+
+function fillOpacity() {
+	return matchMedia("(prefers-color-scheme: dark)").matches ? FILL.dark : FILL.light;
+}
 
 /** CIE Lab of a #rrggbb color. */
 function lab(hex) {
@@ -366,9 +379,19 @@ function lab(hex) {
 	return [116 * xyz[1] - 16, 500 * (xyz[0] - xyz[1]), 200 * (xyz[1] - xyz[2])];
 }
 
+/** A #rrggbb color laid over `bg` with opacity `a`. */
+function over(hex, bg, a) {
+	const ch = (h, i) => parseInt(h.slice(i, i + 2), 16);
+	return "#" + [1, 3, 5].map((i) => Math.round(a * ch(hex, i) + (1 - a) * ch(bg, i)).toString(16).padStart(2, "0")).join("");
+}
+
+/** How far apart two palette colors look on the board: the lesser of the
+ * two themes. */
 const PALETTE_DIST = (() => {
-	const labs = PALETTE.map(lab);
-	return labs.map((a) => labs.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])));
+	const shown = (theme) => PALETTE.map((h) => lab(over(h, BACKGROUND[theme], FILL[theme])));
+	const [l, d] = [shown("light"), shown("dark")];
+	const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+	return PALETTE.map((_, i) => PALETTE.map((_, j) => Math.min(dist(l[i], l[j]), dist(d[i], d[j]))));
 })();
 
 /** Assigns palette colors greedily so that galaxies that may touch get
@@ -407,7 +430,7 @@ function computeColors() {
 		let bestCost = Infinity;
 		for (let h = 0; h < PALETTE.length; h++) {
 			let cost = used[h] * 1e-3;
-			for (const [j, w] of near[k]) if (color[j] >= 0) cost += w * Math.max(0, 70 - PALETTE_DIST[h][color[j]]) ** 2;
+			for (const [j, w] of near[k]) if (color[j] >= 0) cost += w * Math.max(0, 50 - PALETTE_DIST[h][color[j]]) ** 2;
 			if (cost < bestCost) [best, bestCost] = [h, cost];
 		}
 		color[k] = best;
@@ -422,7 +445,7 @@ const EXAMPLE = {
 	size: 5,
 	owner: "BAAAABCCDDBCCDEBFFDEFFDDE",
 	centers: [[0, 5], [3, 0], [3, 3], [5, 6], [6, 8], [7, 2]],
-	colors: ["#4363d8", "#f58231", "#3cb44b", "#e6194b", "#ffe119", "#911eb4"],
+	colors: ["#3c3cff", "#f05a0f", "#34a83a", "#e1005a", "#ffd000", "#d21eff"],
 };
 
 /** The rules example as an SVG: the puzzle or, if `solved`, its solution. */
@@ -438,7 +461,7 @@ function exampleSvg(solved) {
 	let walls = "";
 	for (let r = 0; r < n; r++)
 		for (let c = 0; c < n; c++) {
-			if (solved) fills += `<rect x="${at(c)}" y="${at(r)}" width="${cs}" height="${cs}" style="fill:${colors[k(r, c)]};fill-opacity:.42"/>`;
+			if (solved) fills += `<rect x="${at(c)}" y="${at(r)}" width="${cs}" height="${cs}" style="fill:${colors[k(r, c)]};fill-opacity:${fillOpacity()}"/>`;
 			const right = `M${at(c + 1)} ${at(r)}V${at(r + 1)}`;
 			const down = `M${at(c)} ${at(r + 1)}H${at(c + 1)}`;
 			if (c + 1 < n) solved && k(r, c) !== k(r, c + 1) ? (walls += right) : (grid += right);
@@ -469,7 +492,7 @@ function render() {
 	for (let c = 0; c < rects.length; c++) {
 		const k = S.paint[c] >= 0 ? S.paint[c] : owner[c];
 		rects[c].style.fill = k >= 0 ? galaxyColor(k) : "transparent";
-		rects[c].style.fillOpacity = k >= 0 ? 0.42 : 0;
+		rects[c].style.fillOpacity = k >= 0 ? fillOpacity() : 0;
 		if (S.paint[c] === Q && !solved) {
 			const [r, cc] = cellRC(c);
 			quest += `<text class="q" x="${PAD + (cc + 0.5) * CS}" y="${PAD + (r + 0.5) * CS + CS * 0.19}">?</text>`;
@@ -614,7 +637,8 @@ function axisLine(c, k) {
 	if (m < 0) return "";
 	const [r, cc] = cellRC(c);
 	const [mr, mc] = cellRC(m);
-	return `<line class="symline" x1="${PAD + (cc + 0.5) * CS}" y1="${PAD + (r + 0.5) * CS}" x2="${PAD + (mc + 0.5) * CS}" y2="${PAD + (mr + 0.5) * CS}" style="stroke:${galaxyColor(k)}"/>`;
+	const d = `M${PAD + (cc + 0.5) * CS} ${PAD + (r + 0.5) * CS}L${PAD + (mc + 0.5) * CS} ${PAD + (mr + 0.5) * CS}`;
+	return `<path class="symcase" d="${d}"/><path class="symline" d="${d}" style="stroke:${galaxyColor(k)}"/>`;
 }
 
 /** A trial's chain in beats, the way a person would tell it: an exclusion
@@ -913,7 +937,11 @@ function completedGalaxies(owner) {
 /** Dashed lines from the symmetry tool's cell through each unfinished
  * galaxy's center to the mirror cell (if on the grid). A cell whose galaxy
  * is known (a center's cell, a painted cell, a closed area) shows only its
- * own galaxy. Mirrors that cannot be in the galaxy are dimmed. */
+ * own galaxy. Mirrors that cannot be in the galaxy are crossed out, their
+ * lines faint. Lines leaving the cell in nearly the same direction would run
+ * together: they fan out as S-curves (bent to either side of the bunch at
+ * the cell, the other way at the mirror) that still pass through their
+ * centers. */
 function symOverlay(owner) {
 	const c = S.symCell;
 	if (S.tool !== "sym" || c === null) return "";
@@ -922,22 +950,59 @@ function symOverlay(owner) {
 	const [r, cc] = cellRC(c);
 	const x0 = PAD + (cc + 0.5) * CS;
 	const y0 = PAD + (r + 0.5) * CS;
-	let out = cellRect(c, "rgba(47,111,223,.25)");
+	const lines = [];
 	S.p.centers.forEach((_, k) => {
 		if (own >= 0 ? k !== own : done.has(k)) return;
 		const m = mirrorCell(c, k);
 		if (m < 0) return;
-		const [mr, mc] = cellRC(m);
-		const x1 = PAD + (mc + 0.5) * CS;
-		const y1 = PAD + (mr + 0.5) * CS;
-		// Dim mirrors that plainly cannot be in galaxy k: another center's
-		// cell, a cell painted another color, or a closed area of another galaxy.
+		// Mirrors that plainly cannot be in galaxy k: another center's cell, a
+		// cell painted another color, or a closed area of another galaxy.
 		const other = (g) => g >= 0 && g !== k;
-		const dim = other(S.centerOf[m]) || other(S.paint[m]) || other(owner[m]) ? ";opacity:.3" : "";
-		const color = galaxyColor(k);
-		out += `<line class="symline" data-k="${k}" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" style="stroke:${color}${dim}"/>`;
-		out += `<rect x="${x1 - CS * 0.2}" y="${y1 - CS * 0.2}" width="${CS * 0.4}" height="${CS * 0.4}" rx="4" style="fill:${color};stroke:#222;stroke-width:1${dim}"/>`;
+		const dim = other(S.centerOf[m]) || other(S.paint[m]) || other(owner[m]);
+		const [x, y] = centerXY(k);
+		lines.push({ k, m, dim, x, y, angle: Math.atan2(y - y0, x - x0), dist: Math.hypot(x - x0, y - y0) });
 	});
+	// Bunches of lines in nearly one direction (within a few degrees of the
+	// bunch's first line, going around the circle from a gap), each line with
+	// its place from the middle of its bunch.
+	lines.sort((a, b) => a.angle - b.angle || a.dist - b.dist);
+	const apart = (a, b) => Math.abs(((b.angle - a.angle + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+	const NEAR = 0.12;
+	let first = lines.findIndex((l, i) => apart(lines[(i + lines.length - 1) % lines.length], l) >= NEAR);
+	if (first < 0) first = 0;
+	const ring = [...lines.slice(first), ...lines.slice(0, first)];
+	const bunches = [];
+	for (const l of ring) {
+		const last = bunches[bunches.length - 1];
+		if (last && apart(last[0], l) < NEAR) last.push(l);
+		else bunches.push([l]);
+	}
+	let out = cellRect(c, "rgba(47,111,223,.25)");
+	for (const bunch of bunches) {
+		bunch.forEach(({ k, m, dim, x, y, dist }, i) => {
+			const [mr, mc] = cellRC(m);
+			const x1 = PAD + (mc + 0.5) * CS;
+			const y1 = PAD + (mr + 0.5) * CS;
+			// Control points symmetric about the center: the curve passes it.
+			// (A bend b strays about 0.3 b from the straight line; less for
+			// short lines.)
+			const len = dist || 1;
+			const bend = (i - (bunch.length - 1) / 2) * CS * 1.4 * Math.min(1, len / (3 * CS));
+			const ux = (x - x0) * 0.6 - ((y - y0) / len) * bend;
+			const uy = (y - y0) * 0.6 + ((x - x0) / len) * bend;
+			const d = `M${x0} ${y0}C${x0 + ux} ${y0 + uy} ${x1 - ux} ${y1 - uy} ${x1} ${y1}`;
+			const color = galaxyColor(k);
+			const faint = dim ? ";opacity:.35" : "";
+			// Over a dark line, so that light colors show on a light board.
+			out += `<path class="symcase" d="${d}" style="${faint.slice(1)}"/>`;
+			out += `<path class="symline${dim ? " dim" : ""}" data-k="${k}" d="${d}" style="stroke:${color}${faint}"/>`;
+			const h = CS * 0.2;
+			out += dim
+				? `<rect x="${x1 - h}" y="${y1 - h}" width="${2 * h}" height="${2 * h}" rx="4" style="fill:none;stroke:${color};stroke-width:2.5"/>` +
+					`<path d="M${x1 - h * 0.6} ${y1 - h * 0.6}L${x1 + h * 0.6} ${y1 + h * 0.6}M${x1 + h * 0.6} ${y1 - h * 0.6}L${x1 - h * 0.6} ${y1 + h * 0.6}" style="stroke:${color};stroke-width:2.5;stroke-linecap:round"/>`
+				: `<rect x="${x1 - h}" y="${y1 - h}" width="${2 * h}" height="${2 * h}" rx="4" style="fill:${color};stroke:#222;stroke-width:1"/>`;
+		});
+	}
 	return out;
 }
 

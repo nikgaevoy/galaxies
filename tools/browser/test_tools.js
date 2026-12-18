@@ -447,6 +447,48 @@ async function run(browser, name, contextOptions) {
 	});
 	check(closedDim?.dim === true, `${name}: a mirror in another galaxy's closed area is dim (${JSON.stringify(closedDim)})`);
 
+	// Lines to centers in one direction from the cell do not run together:
+	// they bend apart, and each still passes through its center.
+	const fan = await page.evaluate(() => {
+		loadInput("ozczizficrmzpcdzzazbrnpttrsqjirbbcipzzdfcg 12 13");
+		S.tool = "sym";
+		const keep = S.symCell;
+		const owner = galaxyFills();
+		const done = completedGalaxies(owner);
+		const g = (a, b) => (b ? g(b, a % b) : Math.abs(a));
+		for (let c = 0; c < S.p.width * S.p.height; c++) {
+			if (S.centerOf[c] >= 0 || S.paint[c] >= 0 || owner[c] >= 0) continue;
+			const [r, cc] = cellRC(c);
+			const dirs = new Map();
+			S.p.centers.forEach(([r2, c2], k) => {
+				if (done.has(k) || mirrorCell(c, k) < 0) return;
+				const [dr, dc] = [r2 - 2 * r, c2 - 2 * cc];
+				const d = g(dr, dc) || 1;
+				const key = `${dr / d},${dc / d}`;
+				dirs.set(key, [...(dirs.get(key) || []), k]);
+			});
+			const same = [...dirs.values()].find((ks) => ks.length > 1);
+			if (!same) continue;
+			S.symCell = c;
+			render();
+			const paths = same.map((k) => document.querySelector(`#board .symline[data-k="${k}"]`));
+			// Each curve's middle point is its center.
+			const through = paths.every((p, i) => {
+				const pt = p.getPointAtLength(p.getTotalLength() / 2);
+				const [x, y] = centerXY(same[i]);
+				return Math.hypot(pt.x - x, pt.y - y) < 2;
+			});
+			const ds = new Set(paths.map((p) => p.getAttribute("d").split("C")[1].split(" ").slice(0, 2).join(" ")));
+			S.symCell = keep;
+			render();
+			return { cell: c, galaxies: same, apart: ds.size === paths.length, through };
+		}
+		S.symCell = keep;
+		render();
+		return null;
+	});
+	check(fan && fan.apart && fan.through, `${name}: lines in one direction bend apart, each through its center (${JSON.stringify(fan)})`);
+
 	check(errors.length === 0, `${name}: no page errors ${errors.join(" | ")}`);
 	await context.close();
 }
