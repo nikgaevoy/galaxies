@@ -488,6 +488,16 @@ async function run(browser, name, contextOptions) {
 		return null;
 	});
 	check(fan && fan.apart && fan.through, `${name}: lines in one direction bend apart, each through its center (${JSON.stringify(fan)})`);
+	// A new puzzle starts with nothing chosen: no axes' cell, no brush color.
+	const fresh = await page.evaluate(() => {
+		S.symCell = 5;
+		S.brush = 0;
+		render();
+		const before = document.querySelectorAll("#board .symline").length;
+		loadInput("cdcntdwd 5 5");
+		return { before, symCell: S.symCell, brush: S.brush, lines: document.querySelectorAll("#board .symline").length };
+	});
+	check(fresh.before > 0 && fresh.symCell === null && fresh.brush === null && fresh.lines === 0, `${name}: a new puzzle drops the chosen cell and color (${JSON.stringify(fresh)})`);
 
 	check(errors.length === 0, `${name}: no page errors ${errors.join(" | ")}`);
 	await context.close();

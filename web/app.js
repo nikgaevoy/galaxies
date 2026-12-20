@@ -115,7 +115,13 @@ function setPuzzle(r) {
 	S.p = r;
 	S.marks = new Uint8Array(r.edges.length);
 	S.paint = new Int32Array(r.width * r.height).fill(-1);
+	// Nothing chosen carries over to another puzzle: the brush's color, the
+	// axes' cell, a tap or drag under way, the cell or edge under the mouse.
 	S.brush = null;
+	S.symCell = null;
+	S.tap = null;
+	S.drag = null;
+	S.hoverKey = "";
 	computeLocked();
 	computeColors();
 	// Marks on edges inside a center (always without a wall) are dropped.
