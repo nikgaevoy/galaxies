@@ -79,6 +79,14 @@ async function run(browser, name, contextOptions, scale) {
 	await page.click("#btn-hint");
 	check((await page.locator("#panel").innerText()).length > 20, `${name}: hint level 3 explains`);
 	await page.screenshot({ path: `${out}/${name}-hint3.png` });
+	// The hint can be hidden, by its button or by Esc, with its marks.
+	await page.click("#panel [data-act='close']");
+	const hidden = () => page.evaluate(() => S.overlay === null && !$("panel").innerHTML && !$("g-over-cells").innerHTML && !$("g-over-edges").innerHTML);
+	check(await hidden(), `${name}: the hint hides with its button`);
+	await page.click("#btn-hint");
+	await page.keyboard.press("Escape");
+	check(await hidden(), `${name}: and with Esc`);
+	for (let l = 0; l < 3; l++) await page.click("#btn-hint");
 	const hint = await page.evaluate(() => S.overlay.hint);
 	await page.click("#panel [data-act='hint-apply']");
 	const applied = await page.evaluate((h) => (h.target.type === "wall" ? S.marks[h.target.edge] === 1 : S.paint[h.target.cell] === h.target.galaxy), hint);

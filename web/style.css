@@ -281,6 +281,17 @@ button.primary {
 	display: none;
 }
 
+#panel .panel-close {
+	float: right;
+	min-height: 0;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	margin: -4px -6px 4px 8px;
+	font-size: 20px;
+	line-height: 1;
+}
+
 #panel p {
 	margin: 4px 0;
 }

@@ -1315,6 +1315,7 @@ document.addEventListener("keydown", (ev) => {
 	if (mod && ev.key.toLowerCase() === "z" && !ev.shiftKey) (undo(), ev.preventDefault());
 	else if (mod && (ev.key.toLowerCase() === "y" || (ev.key.toLowerCase() === "z" && ev.shiftKey))) (redo(), ev.preventDefault());
 	else if (!mod && ev.key.toLowerCase() === "h") onHint();
+	else if (ev.key === "Escape" && !document.querySelector("dialog[open]") && (S.overlay || S.panel)) closePanel();
 	else if (!mod && { w: 1, x: 1, b: 1, s: 1 }[ev.key.toLowerCase()]) setTool({ w: "wall", x: "cross", b: "brush", s: "sym" }[ev.key.toLowerCase()]);
 });
 
@@ -1322,11 +1323,20 @@ document.addEventListener("keydown", (ev) => {
 
 function setPanel(fn) {
 	S.panel = fn;
-	$("panel").innerHTML = fn ? fn() : "";
+	refreshPanel();
 }
 
+/** The panel, with a button that hides it and what it marks on the board. */
 function refreshPanel() {
-	$("panel").innerHTML = S.panel ? S.panel() : "";
+	const body = S.panel ? S.panel() : "";
+	$("panel").innerHTML = body && `<button class="panel-close" data-act="close" title="${esc(t("close_panel"))}" aria-label="${esc(t("close_panel"))}">×</button>` + body;
+}
+
+/** Hides the panel and the hint, error tail or contradiction on the board. */
+function closePanel() {
+	S.overlay = null;
+	renderOverlay();
+	setPanel(null);
 }
 
 function busy(msg, fn) {
@@ -1499,7 +1509,8 @@ $("panel").addEventListener("click", (ev) => {
 	const act = ev.target.closest("[data-act]")?.dataset.act;
 	if (!act) return;
 	const o = S.overlay;
-	if (act === "all" && o) {
+	if (act === "close") closePanel();
+	else if (act === "all" && o) {
 		o.showAll = true;
 		refreshPanel();
 	} else if (act === "glance" && o) {
